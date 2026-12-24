@@ -29,12 +29,15 @@ type
   //   TACLPromptInput     the composer, with a TACLModelPicker in its bottom line
   //   TACLTypingIndicator and TACLThinkingState, also usable on their own (second strip)
   // The agent is a fake: a timer that thinks, calls two tools and writes a prepared answer.
+  // "Seven calls" makes it call the same tool seven times in a row between the two.
   TAssistantPage = class(TDemoPage)
   strict private type
-    TPhase = (phIdle, phThinking, phReading, phWriting);
+    TPhase = (phIdle, phThinking, phReading, phBatch, phWriting);
   strict private
     FAnswer: TACLChatMessage;
     FBar: TACLPanel;
+    FBatch: Boolean;
+    FBatchCount: Integer;
     FChat: TACLChatView;
     FCustomMarkdown: TACLCheckBox;
     FDisabled: TACLCheckBox;
@@ -48,6 +51,7 @@ type
     FPrompt: TACLPromptInput;
     FState: TACLThinkingState;
     FTimer: TACLTimer;
+    FToolGate: TACLChatToolCall;
     FToolRead: TACLChatToolCall;
     FToolTariffs: TACLChatToolCall;
     FTyping: TACLTypingIndicator;
@@ -57,18 +61,20 @@ type
 
     function NewButton(const ACaption: string; AOnClick: TNotifyEvent; AWidth: Integer): TACLButton;
     function NewCheckBox(const ACaption: string; AOnClick: TNotifyEvent): TACLCheckBox;
-    procedure Ask(const AQuestion: string);
+    procedure Ask(const AQuestion: string; ABatch: Boolean = False);
     procedure Finish(AFailed: Boolean);
     procedure SetPhase(APhase: TPhase);
     procedure SetStatus(const AStatus: string);
     //# Handlers
     procedure HandlerAsk(Sender: TObject);
+    procedure HandlerBatch(Sender: TObject);
     procedure HandlerClear(Sender: TObject);
     procedure HandlerCustomMarkdown(Sender: TObject);
     procedure HandlerDisabled(Sender: TObject);
     procedure HandlerLinkClick(Sender: TObject; const ALink: string; var AHandled: Boolean);
     procedure HandlerLong(Sender: TObject);
     procedure HandlerNotice(Sender: TObject);
+    procedure HandlerParentheses(Sender: TObject);
     procedure HandlerPickerChange(Sender: TObject);
     procedure HandlerRetry(Sender: TObject; AMessage: TACLChatMessage);
     procedure HandlerSend(Sender: TObject; const AText: string);
@@ -107,6 +113,17 @@ const
     #13#10 +
     'Tell me if you want the same view for another site, or read ' +
     '[how occupancy is computed](https://example.com/occupancy).';
+
+  // The answer of "Seven calls": French, with words in parentheses and in brackets,
+  // some of them bold or links. A "(" must stay with the word that follows it.
+  BatchAnswer =
+    'Les sept bornes de **Parking Nord** ont r'#$E9'pondu. La borne d''entr'#$E9'e B2 (lecteur de plaques, ' +
+    'barri'#$E8're, interphone) et la borne de sortie S1 (mon'#$E9'tique, imprimante de tickets, lecteur ' +
+    'sans contact) sont '#$E0' jour, ainsi que ES Erdre (mon'#$E9'tique, imprimante sortie) et la caisse ' +
+    'automatique du niveau -1 (**mon'#$E9'tique**, rendu de monnaie, [journal](https://example.com/journal)). ' +
+    'Deux capteurs [voir la liste (compl'#$E8'te)] restent '#$E0' v'#$E9'rifier (boucle de pr'#$E9'sence, ' +
+    'cellule de s'#$E9'curit'#$E9').';
+  BatchCalls = 7;
 
   Reasoning =
     'The question is about one site, Parking Nord. I need its identifier first, so I read the ' +
@@ -196,11 +213,18 @@ begin
   Result := 'Assistant';
 end;
 
-procedure TAssistantPage.Ask(const AQuestion: string);
+procedure TAssistantPage.Ask(const AQuestion: string; ABatch: Boolean);
 begin
   if (FPhase <> phIdle) or (Trim(AQuestion) = '') then
     Exit;
   FLastQuestion := AQuestion;
+  FBatch := ABatch;
+  FBatchCount := 0;
+  // One entry per word; the line breaks stay with the word they follow.
+  if ABatch then
+    FWords.DelimitedText := BatchAnswer
+  else
+    FWords.DelimitedText := Answer;
   FWillFail := FFailNext.Checked;
   FFailNext.Checked := False;
 
@@ -214,6 +238,7 @@ begin
   finally
     FChat.EndUpdate;
   end;
+  FToolGate := nil;
   FToolRead := nil;
   FToolTariffs := nil;
   FWordIndex := 0;
@@ -230,17 +255,17 @@ var
   LLabel: TACLLabel;
 begin
   FWords := TStringList.Create;
-  // One entry per word; the line breaks stay with the word they follow.
   FWords.Delimiter := ' ';
   FWords.StrictDelimiter := True;
-  FWords.DelimitedText := Answer;
 
   FBar := TACLPanel.Create(Self);
   FBar.Height := Scale(34);
   FBar.Borders := [];
   AlignTop(FBar, Host);
   NewButton('Ask a question', HandlerAsk, 110);
+  NewButton('Seven calls', HandlerBatch, 85);
   NewButton('Long conversation', HandlerLong, 125);
+  NewButton('Parentheses', HandlerParentheses, 90);
   NewButton('Add a notice', HandlerNotice, 95);
   NewButton('Clear', HandlerClear, 60);
   FOptions := TACLPanel.Create(Self);
@@ -402,6 +427,11 @@ begin
   Ask('How full is Parking Nord this morning?');
 end;
 
+procedure TAssistantPage.HandlerBatch(Sender: TObject);
+begin
+  Ask('Did every gate of Parking Nord answer today?', True);
+end;
+
 procedure TAssistantPage.HandlerClear(Sender: TObject);
 begin
   if FPhase <> phIdle then
@@ -498,6 +528,23 @@ begin
   FChat.AddMessage(crNotice, 'The agent was restarted at ' + FormatDateTime('hh:nn:ss', Now));
 end;
 
+procedure TAssistantPage.HandlerParentheses(Sender: TObject);
+var
+  I: Integer;
+begin
+  if FPhase <> phIdle then
+    Exit;
+  // The same sentence with a longer and longer first word: the line breaks move along the text
+  // and some of them fall next to a parenthesis or a bracket.
+  FChat.BeginUpdate;
+  try
+    for I := 0 to 5 do
+      FChat.AddMessage(crAssistant, StringOfChar('a', 1 + 4 * I) + ' ' + BatchAnswer);
+  finally
+    FChat.EndUpdate;
+  end;
+end;
+
 procedure TAssistantPage.HandlerPickerChange(Sender: TObject);
 begin
   if FPicker.Selected <> nil then
@@ -507,7 +554,7 @@ end;
 procedure TAssistantPage.HandlerRetry(Sender: TObject; AMessage: TACLChatMessage);
 begin
   FChat.DeleteMessage(AMessage);
-  Ask(FLastQuestion);
+  Ask(FLastQuestion, FBatch);
 end;
 
 procedure TAssistantPage.HandlerSend(Sender: TObject; const AText: string);
@@ -569,8 +616,43 @@ begin
         FChat.SetToolCallState(FToolRead, ctsDone, ReadOutput);
         FAnswer.Todo[0].State := tdsDone;
         FAnswer.Todo[1].State := tdsInProgress;
-        SetStatus('Writing...');
-        SetPhase(phWriting);
+        if FBatch then
+        begin
+          SetStatus('Asking the gates...');
+          SetPhase(phBatch);
+        end
+        else
+        begin
+          SetStatus('Writing...');
+          SetPhase(phWriting);
+        end;
+      end;
+
+    phBatch:
+      // The same tool, once per gate: from the fourth call on the view shows one line for the run.
+      if (FToolGate = nil) or (LElapsed > 700) then
+      begin
+        FChat.BeginUpdate;
+        try
+          if FToolGate <> nil then
+            FChat.SetToolCallState(FToolGate, ctsDone, Format('{ "gate": %d, "online": true }', [FBatchCount]));
+          FToolGate := nil;
+          if FBatchCount < BatchCalls then
+          begin
+            Inc(FBatchCount);
+            FToolGate := FChat.AddToolCall(FAnswer, 'ping_gate', Format('gate=%d', [FBatchCount]));
+            FToolGate.Input := Format('{ "parking_id": 12, "gate": %d }', [FBatchCount]);
+          end;
+        finally
+          FChat.EndUpdate;
+        end;
+        if FToolGate <> nil then
+          SetPhase(phBatch)
+        else
+        begin
+          SetStatus('Writing...');
+          SetPhase(phWriting);
+        end;
       end;
 
     phWriting:
@@ -603,7 +685,12 @@ begin
           Inc(FWordIndex);
         end
         else
+        begin
+          // A short answer may end before the second tool does.
+          if (FToolTariffs <> nil) and (FToolTariffs.State = ctsRunning) then
+            FChat.SetToolCallState(FToolTariffs, ctsDone, '{ "hourly": 2.40, "daily": 18.00 }');
           Finish(False);
+        end;
       end;
   else;
   end;
