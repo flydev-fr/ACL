@@ -2766,7 +2766,8 @@ begin
   FFonts[cfNotice].Assign(FFonts[cfText]);
   FFonts[cfNotice].Color := FColors[ccMuted].ToColor;
   FFonts[cfError].Assign(FFonts[cfText]);
-  FFonts[cfError].Color := FColors[ccError].ToColor;
+  // The bar and the background carry the alert; the text keeps the reading colour, so it stays legible.
+  FFonts[cfError].Color := LText.ToColor;
 
   // A font that the skin does not define comes back as the default one:
   // the code then gets a fixed-pitch face, the caption a smaller size, the title a larger one.
