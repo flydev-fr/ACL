@@ -196,6 +196,10 @@ type
     FLayouts: array[0..1] of TACLTextLayout;
     FMoreRect: TRect;
     FRect: TRect;
+    // A run of similar calls belongs to its first call, which does not change while the run grows.
+    FRunCount: Integer;
+    FRunExpanded: Boolean;
+    FRunRect: TRect;
     procedure ReleaseLayouts;
   public
     constructor Create(AMessage: TACLChatMessage; const AName, ASummary: string);
@@ -219,7 +223,9 @@ type
   { TACLChatToolCallGroup }
 
   // The tool calls of one message. Once the message is no longer busy, two calls
-  // or more fold into one line: "5 tool calls, 1 failed".
+  // or more fold into one line: "5 tool calls, 1 failed - 38 s" (with a middle dot).
+  // More than TACLChatView.SimilarToolCallsThreshold calls in a row with the same name
+  // show as one line, "read_file x 7" (with a multiplication sign), that the user can open.
   TACLChatToolCallGroup = class
   strict private
     FExpanded: Boolean;
@@ -228,23 +234,36 @@ type
 
     function GetCount: Integer;
     function GetItem(AIndex: Integer): TACLChatToolCall;
+    function GetRunExpanded(AIndex: Integer): Boolean;
     procedure SetExpanded(AValue: Boolean);
+    procedure SetRunExpanded(AIndex: Integer; AValue: Boolean);
   private
     FHeaderRect: TRect;
+    // The summed duration and the worst state of ACount calls from AFirst.
+    procedure GetSummary(AFirst, ACount: Integer; out ADuration: Integer; out AState: TACLChatToolCallState);
+    // AFirst must be the first call of its run. 1 when the call has a line of its own.
+    function RunLength(AFirst: Integer): Integer;
   public
     constructor Create(AMessage: TACLChatMessage);
     destructor Destroy; override;
     function Add(const AName: string; const ASummary: string = ''): TACLChatToolCall;
     procedure Clear;
     function FailedCount: Integer;
+    // The run of similar calls the call AIndex is in. False when the call has a line of its own:
+    // AFirst is then AIndex and ACount is 1.
+    function GetRun(AIndex: Integer; out AFirst, ACount: Integer): Boolean;
     function IndexOf(ACall: TACLChatToolCall): Integer;
     // True when the calls show as one line that the user can open.
     function IsCollapsible: Boolean;
     // True when each call has its own line.
     function ItemsVisible: Boolean;
+    // Milliseconds: the sum of the durations of the calls.
+    function TotalDuration: Integer;
     property Count: Integer read GetCount;
     property Expanded: Boolean read FExpanded write SetExpanded;
     property Items[Index: Integer]: TACLChatToolCall read GetItem; default;
+    // Index is any call of a run: True shows the calls of the run under its line.
+    property RunExpanded[Index: Integer]: Boolean read GetRunExpanded write SetRunExpanded;
   end;
 
   { TACLChatTodoItem }
@@ -367,12 +386,13 @@ type
   { TACLChatHitTest }
 
   TACLChatHitKind = (chkNone, chkMessage, chkCopy, chkCopyCode, chkRetry, chkThinkingToggle,
-    chkGroupToggle, chkToolToggle, chkToolMore, chkLink, chkSuggestion, chkJump);
+    chkGroupToggle, chkToolToggle, chkToolMore, chkLink, chkSuggestion, chkJump, chkToolRunToggle);
 
   TACLChatHitTest = record
     Kind: TACLChatHitKind;
     Message: TACLChatMessage;
-    // The block of the text, the tool call or the suggestion, by Kind; -1 if none.
+    // The block of the text, the tool call (for chkToolRunToggle the first call of the run)
+    // or the suggestion, by Kind; -1 if none.
     Index: Integer;
     Link: string;
     function IsClickable: Boolean;
@@ -420,6 +440,7 @@ type
       'Thinking...', 'Thought', 'Thought for %d s', 'Tasks', '%d of %d', '%d tool calls', '%d failed');
     // Lines of an input or a result shown before "Show more".
     ToolCallPreviewLines = 6;
+    DefaultSimilarToolCallsThreshold = 3;
   strict private const
     AnimationInterval = 40;
     BubbleMaxWidthPercent = 80;
@@ -439,6 +460,7 @@ type
     FEmptyTitleRect: TRect;
     FFocusedMessage: TACLChatMessage;
     FFonts: array[TFontId] of TFont;
+    FGroupSimilarToolCalls: Boolean;
     FHasNewContent: Boolean;
     FHot: TACLChatHitTest;
     FInLayout: Boolean;
@@ -451,6 +473,7 @@ type
     FPressed: TACLChatHitTest;
     FScrollBar: TACLScrollBar;
     FScrollPos: Integer;
+    FSimilarToolCallsThreshold: Integer;
     FStickToBottom: Boolean;
     FStyle: TACLStyleChatView;
     FStyleScrollBox: TACLStyleScrollBox;
@@ -472,6 +495,8 @@ type
     procedure SetEmptyHint(const AValue: string);
     procedure SetEmptyTitle(const AValue: string);
     procedure SetFocusedMessage(AValue: TACLChatMessage);
+    procedure SetGroupSimilarToolCalls(AValue: Boolean);
+    procedure SetSimilarToolCallsThreshold(AValue: Integer);
     procedure SetMarkdownProvider(const AValue: IACLChatMarkdownProvider);
     procedure SetStyle(AValue: TACLStyleChatView);
     procedure SetStyleScrollBox(AValue: TACLStyleScrollBox);
@@ -594,8 +619,13 @@ type
     property EmptyHint: string read FEmptyHint write SetEmptyHint;
     property EmptyTitle: string read FEmptyTitle write SetEmptyTitle;
     property FocusOnClick default True;
+    // More than SimilarToolCallsThreshold calls in a row with the same name show as one line.
+    property GroupSimilarToolCalls: Boolean read FGroupSimilarToolCalls
+      write SetGroupSimilarToolCalls default True;
     property Padding;
     property ResourceCollection;
+    property SimilarToolCallsThreshold: Integer read FSimilarToolCallsThreshold
+      write SetSimilarToolCallsThreshold default DefaultSimilarToolCallsThreshold;
     property Style: TACLStyleChatView read FStyle write SetStyle;
     property StyleScrollBox: TACLStyleScrollBox read FStyleScrollBox write SetStyleScrollBox;
     // Shown as buttons while there is no message.
@@ -633,8 +663,14 @@ const
   // after it ends the scan for the tag, and an empty pair of tags changes nothing.
   BracketEscaped = '[[s][/s]';
   BracketEscapedInStrike = '[[/s][s]';
+  // The sources are ASCII: a middle dot and a multiplication sign.
+  DurationSeparator = ' '#$B7' ';
+  RunCountPrefix = #$D7' ';
 
 type
+  TChatLayoutAccess = class(TACLTextLayout);
+  TChatSpanAccess = class(TACLTextLayoutBlockSpan);
+
   TMarkdownItem = record
     Kind: TACLChatMarkdownBlockKind;
     Level: Integer;
@@ -828,6 +864,83 @@ begin
   end;
   ATruncated := False;
   Result := S;
+end;
+
+// TACLTextLayout makes a block of its own of each "(", ")", "[" and "]" and may start a new
+// line before any block, so a "(" could end a line and a ")" start one. A span is kept on one
+// line: this joins each bracket with what touches it into one span. Call it after SetText.
+procedure ChatGlueBrackets(ALayout: TACLTextLayout);
+var
+  LBlocks: TACLTextLayoutBlockList;
+
+  function IsContent(AIndex: Integer): Boolean;
+  begin
+    Result := (LBlocks[AIndex] is TACLTextLayoutBlockText) or (LBlocks[AIndex] is TACLTextLayoutBlockSpan);
+  end;
+
+  function IsBracket(AIndex: Integer): Boolean;
+  var
+    LBlock: TACLTextLayoutBlock;
+  begin
+    LBlock := LBlocks[AIndex];
+    Result := (LBlock is TACLTextLayoutBlockText) and (LBlock.Length = 1) and
+      CharInSet(LBlock.PositionInText^, ['(', ')', '[', ']']);
+  end;
+
+var
+  LBlock: TACLTextLayoutBlock;
+  LChild: TACLTextLayoutBlock;
+  LGroup: TACLTextLayoutBlockList;
+  LLast: Integer;
+  I, J: Integer;
+begin
+  LBlocks := TChatLayoutAccess(ALayout).FBlocks;
+  LGroup := TACLTextLayoutBlockList.Create(False);
+  try
+    I := 0;
+    while I < LBlocks.Count do
+    begin
+      if not IsContent(I) then
+      begin
+        Inc(I);
+        Continue;
+      end;
+      // From I to LLast: texts and spans with nothing but style marks between them,
+      // where each pair has a bracket on one side.
+      LLast := I;
+      repeat
+        J := LLast + 1;
+        while (J < LBlocks.Count) and (LBlocks[J] is TACLTextLayoutBlockStyle) do
+          Inc(J);
+        if (J >= LBlocks.Count) or not IsContent(J) or not (IsBracket(LLast) or IsBracket(J)) then
+          Break;
+        LLast := J;
+      until False;
+
+      if LLast > I then
+      begin
+        for J := I to LLast do
+        begin
+          LBlock := LBlocks.ExtractAt(I);
+          if LBlock is TACLTextLayoutBlockSpan then
+          begin
+            // A span in a span is not something the layout makes: its blocks move up.
+            for LChild in TACLTextLayoutBlockSpan(LBlock).Blocks do
+              LGroup.Add(LChild);
+            TChatSpanAccess(LBlock).FBlocks := nil;
+            LBlock.Free;
+          end
+          else
+            LGroup.Add(LBlock);
+        end;
+        LBlocks.Insert(I, TACLTextLayoutBlockSpan.Create(LGroup));
+        LGroup.Count := 0;
+      end;
+      Inc(I);
+    end;
+  finally
+    LGroup.Free;
+  end;
 end;
 
 { TChatMarkdownBuilder }
@@ -1260,7 +1373,8 @@ end;
 procedure TACLChatToolCall.SetDuration(AValue: Integer);
 begin
   FDuration := AValue;
-  FMessage.Changed(False);
+  // The summary line of the group shows the total.
+  FMessage.Changed(not FMessage.ToolCalls.ItemsVisible);
 end;
 
 procedure TACLChatToolCall.SetExpanded(AValue: Boolean);
@@ -1286,7 +1400,8 @@ begin
   if FName <> AValue then
   begin
     FName := AValue;
-    FMessage.Changed(False);
+    // The name decides which calls make a run.
+    FMessage.Changed;
   end;
 end;
 
@@ -1379,9 +1494,82 @@ begin
   Result := FItems[AIndex];
 end;
 
+function TACLChatToolCallGroup.GetRun(AIndex: Integer; out AFirst, ACount: Integer): Boolean;
+begin
+  AFirst := AIndex;
+  ACount := 1;
+  if (AIndex < 0) or (AIndex >= FItems.Count) then
+    Exit(False);
+  while (AFirst > 0) and (FItems[AFirst - 1].Name = FItems[AIndex].Name) do
+    Dec(AFirst);
+  ACount := RunLength(AFirst);
+  Result := ACount > 1;
+  if not Result then
+    AFirst := AIndex;
+end;
+
+function TACLChatToolCallGroup.GetRunExpanded(AIndex: Integer): Boolean;
+var
+  LCount: Integer;
+  LFirst: Integer;
+begin
+  Result := GetRun(AIndex, LFirst, LCount) and FItems[LFirst].FRunExpanded;
+end;
+
+procedure TACLChatToolCallGroup.GetSummary(AFirst, ACount: Integer;
+  out ADuration: Integer; out AState: TACLChatToolCallState);
+var
+  LCall: TACLChatToolCall;
+  I: Integer;
+begin
+  ADuration := 0;
+  AState := ctsDone;
+  for I := AFirst to Min(AFirst + ACount, FItems.Count) - 1 do
+  begin
+    LCall := FItems[I];
+    // A call left running by a message that is over has no duration: its line shows none either.
+    if (LCall.State <> ctsRunning) or FMessage.Busy then
+      Inc(ADuration, LCall.Duration);
+    if LCall.State = ctsFailed then
+      AState := ctsFailed
+    else if (LCall.State = ctsRunning) and (AState = ctsDone) then
+      AState := ctsRunning;
+  end;
+end;
+
 function TACLChatToolCallGroup.IndexOf(ACall: TACLChatToolCall): Integer;
 begin
   Result := FItems.IndexOf(ACall);
+end;
+
+function TACLChatToolCallGroup.RunLength(AFirst: Integer): Integer;
+begin
+  Result := 1;
+  if not FMessage.Owner.GroupSimilarToolCalls then
+    Exit;
+  while (AFirst + Result < FItems.Count) and (FItems[AFirst + Result].Name = FItems[AFirst].Name) do
+    Inc(Result);
+  if Result <= FMessage.Owner.SimilarToolCallsThreshold then
+    Result := 1;
+end;
+
+procedure TACLChatToolCallGroup.SetRunExpanded(AIndex: Integer; AValue: Boolean);
+var
+  LCount: Integer;
+  LFirst: Integer;
+begin
+  if GetRun(AIndex, LFirst, LCount) and (FItems[LFirst].FRunExpanded <> AValue) then
+  begin
+    FItems[LFirst].FRunExpanded := AValue;
+    FMessage.Changed;
+  end;
+end;
+
+function TACLChatToolCallGroup.TotalDuration: Integer;
+var
+  LState: TACLChatToolCallState;
+begin
+  GetSummary(0, FItems.Count, Result, LState);
 end;
 
 function TACLChatToolCallGroup.IsCollapsible: Boolean;
@@ -1590,7 +1778,7 @@ end;
 function TACLChatHitTest.IsClickable: Boolean;
 begin
   Result := Kind in [chkCopy, chkCopyCode, chkRetry, chkThinkingToggle, chkGroupToggle,
-    chkToolToggle, chkToolMore, chkLink, chkSuggestion, chkJump];
+    chkToolToggle, chkToolMore, chkLink, chkSuggestion, chkJump, chkToolRunToggle];
 end;
 
 procedure TACLChatHitTest.Reset;
@@ -2826,6 +3014,8 @@ begin
   FPressed.Reset;
   FMenuTarget.Reset;
   FLayoutWidth := -1;
+  FGroupSimilarToolCalls := True;
+  FSimilarToolCallsThreshold := DefaultSimilarToolCallsThreshold;
   FStickToBottom := True;
   for LFont := Low(TFontId) to High(TFontId) do
     FFonts[LFont] := TFont.Create;
@@ -2912,6 +3102,12 @@ begin
       for J := 0 to LMessage.ToolCalls.Count - 1 do
       begin
         LCall := LMessage.ToolCalls[J];
+        if LCall.FRunRect.Contains(LLocal) then
+        begin
+          Result.Kind := chkToolRunToggle;
+          Result.Index := J;
+          Exit;
+        end;
         if LCall.FMoreRect.Contains(LLocal) then
         begin
           Result.Kind := chkToolMore;
@@ -2979,6 +3175,7 @@ var
     else
       LSettings := TACLTextFormatSettings.PlainText;
     Result.SetText(AText, LSettings);
+    ChatGlueBrackets(Result);
   end;
 
   function Measure(ALayout: TACLTextLayout; AMaxWidth: Integer): TSize;
@@ -3093,6 +3290,9 @@ var
     LText: string;
     LTruncated: Boolean;
     I, K: Integer;
+    // The calls of the run that starts at LRunFirst are still to come.
+    LRunFirst, LRunLeft: Integer;
+    LRunIndent: Integer;
   begin
     LGroup := AMessage.ToolCalls;
     LGroup.FHeaderRect := NullRect;
@@ -3103,13 +3303,16 @@ var
       LGroup.FHeaderRect := Bounds(0, LY, HeaderWidth(GetGroupCaption(LGroup)), RowHeight);
       Inc(LY, RowHeight);
     end;
-    LIndent := Scale(20);
+    LRunFirst := 0;
+    LRunLeft := 0;
     for I := 0 to LGroup.Count - 1 do
     begin
       LCall := LGroup[I];
       LCall.ReleaseLayouts;
       LCall.FRect := NullRect;
       LCall.FMoreRect := NullRect;
+      LCall.FRunCount := 0;
+      LCall.FRunRect := NullRect;
       for K := 0 to 1 do
       begin
         LCall.FBoxes[K] := NullRect;
@@ -3118,11 +3321,33 @@ var
       if not LGroup.ItemsVisible then
         Continue;
 
-      LCall.FRect := Bounds(0, LY, AWidth, RowHeight);
+      LRunIndent := 0;
+      if LRunLeft = 0 then
+      begin
+        LRunFirst := I;
+        LRunLeft := LGroup.RunLength(I);
+        if LRunLeft > 1 then
+        begin
+          // One line for the run; its calls come under it once the user opens it.
+          LCall.FRunCount := LRunLeft;
+          LCall.FRunRect := Bounds(0, LY, AWidth, RowHeight);
+          Inc(LY, RowHeight);
+        end;
+      end;
+      Dec(LRunLeft);
+      if LGroup[LRunFirst].FRunCount > 1 then
+      begin
+        if not LGroup[LRunFirst].FRunExpanded then
+          Continue;
+        LRunIndent := Scale(20);
+      end;
+
+      LCall.FRect := Bounds(LRunIndent, LY, AWidth - LRunIndent, RowHeight);
       Inc(LY, RowHeight);
       if not (LCall.Expanded and LCall.CanExpand) then
         Continue;
 
+      LIndent := LRunIndent + Scale(20);
       LMore := False;
       for K := 0 to 1 do
       begin
@@ -3346,6 +3571,9 @@ begin
       AHitTest.Message.Thinking.Expanded := not AHitTest.Message.Thinking.Expanded;
     chkGroupToggle:
       AHitTest.Message.ToolCalls.Expanded := not AHitTest.Message.ToolCalls.Expanded;
+    chkToolRunToggle:
+      AHitTest.Message.ToolCalls.RunExpanded[AHitTest.Index] :=
+        not AHitTest.Message.ToolCalls.RunExpanded[AHitTest.Index];
     chkToolToggle, chkToolMore:
       if InRange(AHitTest.Index, 0, AHitTest.Message.ToolCalls.Count - 1) then
       begin
@@ -3364,7 +3592,7 @@ begin
   else;
   end;
   // What the user opened by hand is not a new message.
-  if AHitTest.Kind in [chkThinkingToggle, chkGroupToggle, chkToolToggle, chkToolMore] then
+  if AHitTest.Kind in [chkThinkingToggle, chkGroupToggle, chkToolToggle, chkToolMore, chkToolRunToggle] then
   begin
     if FHasNewContent <> LHadNewContent then
     begin
@@ -3701,10 +3929,12 @@ procedure TACLChatView.DrawToolCalls(AMessage: TACLChatMessage; const AOrigin: T
 var
   LCall: TACLChatToolCall;
   LCaption: string;
+  LDuration: Integer;
   LGroup: TACLChatToolCallGroup;
   LHitTest: TACLChatHitTest;
   LIcon: TRect;
   LRect: TRect;
+  LState: TACLChatToolCallState;
   LWidth: Integer;
   I, K: Integer;
 begin
@@ -3735,9 +3965,53 @@ begin
   for I := 0 to LGroup.Count - 1 do
   begin
     LCall := LGroup[I];
+    LHitTest.Index := I;
+    if not LCall.FRunRect.IsEmpty then
+    begin
+      // The line of a run: the worst state, "name x 7", the summed duration, the chevron.
+      LGroup.GetSummary(I, LCall.FRunCount, LDuration, LState);
+      LRect := ChatShift(LCall.FRunRect, AOrigin);
+      LIcon := LRect;
+      LIcon.Right := LIcon.Left + Scale(14);
+      LIcon.Top := LRect.CenterPoint.Y - Scale(7);
+      LIcon.Bottom := LIcon.Top + Scale(14);
+      if APass = dpShapes then
+      begin
+        LHitTest.Kind := chkToolRunToggle;
+        if FHot.SameAs(LHitTest) then
+          DrawRoundRect(LRect, Scale(4), FColors[ccHover], TAlphaColor.None);
+        DrawStateIcon(LIcon, LState, AMessage.Busy);
+        DrawChevron(Rect(LRect.Right - Scale(16), LRect.Top, LRect.Right - Scale(2), LRect.Bottom), LCall.FRunExpanded);
+      end
+      else
+      begin
+        LRect.Right := LRect.Right - Scale(20);
+        if (LState <> ctsRunning) or AMessage.Busy then
+        begin
+          LCaption := ChatDuration(LDuration);
+          LWidth := acTextSize(FFonts[cfSmall], LCaption).cx;
+          DrawTextLine(LCaption, Rect(LRect.Right - LWidth, LRect.Top, LRect.Right, LRect.Bottom), cfSmall, ccMuted);
+          LRect.Right := LRect.Right - LWidth - Scale(10);
+        end;
+        LRect.Left := LIcon.Right + Scale(6);
+        LWidth := Min(LRect.Width, acTextSize(FFonts[cfSmall], LCall.Name).cx);
+        if LState = ctsFailed then
+          DrawTextLine(LCall.Name, LRect, cfSmall, ccError)
+        else
+          DrawTextLine(LCall.Name, LRect, cfSmall, ccText);
+        LRect.Left := LRect.Left + LWidth + acTextSize(FFonts[cfSmall], ' ').cx;
+        LCaption := RunCountPrefix + IntToStr(LCall.FRunCount);
+        if LRect.Width > Scale(16) then
+          DrawTextLine(LCaption, LRect, cfSmall, ccMuted);
+        // While the run grows, what its last call is doing.
+        LRect.Left := LRect.Left + acTextSize(FFonts[cfSmall], LCaption).cx + Scale(8);
+        K := Min(I + LCall.FRunCount, LGroup.Count) - 1;
+        if (LState = ctsRunning) and (LGroup[K].Summary <> '') and (LRect.Width > Scale(16)) then
+          DrawTextLine(LGroup[K].Summary, LRect, cfSmall, ccMuted);
+      end;
+    end;
     if LCall.FRect.IsEmpty then
       Continue;
-    LHitTest.Index := I;
     LRect := ChatShift(LCall.FRect, AOrigin);
     LIcon := LRect;
     LIcon.Right := LIcon.Left + Scale(14);
@@ -3809,12 +4083,17 @@ end;
 
 function TACLChatView.GetGroupCaption(AGroup: TACLChatToolCallGroup): string;
 var
+  LDuration: Integer;
   LFailed: Integer;
 begin
   Result := Format(FCaptions[ccpToolCalls], [AGroup.Count]);
   LFailed := AGroup.FailedCount;
   if LFailed > 0 then
     Result := Result + ', ' + Format(FCaptions[ccpToolCallsFailed], [LFailed]);
+  // The view adds the total itself: the captions an application translated stay as they are.
+  LDuration := AGroup.TotalDuration;
+  if LDuration >= 1000 then
+    Result := Result + DurationSeparator + ChatDuration(LDuration);
 end;
 
 function TACLChatView.GetThinkingCaption(AThinking: TACLChatThinking): string;
@@ -3837,6 +4116,25 @@ begin
   if FCaptions[AIndex] <> AValue then
   begin
     FCaptions[AIndex] := AValue;
+    InvalidateLayout;
+  end;
+end;
+
+procedure TACLChatView.SetGroupSimilarToolCalls(AValue: Boolean);
+begin
+  if FGroupSimilarToolCalls <> AValue then
+  begin
+    FGroupSimilarToolCalls := AValue;
+    InvalidateLayout;
+  end;
+end;
+
+procedure TACLChatView.SetSimilarToolCallsThreshold(AValue: Integer);
+begin
+  AValue := Max(AValue, 1);
+  if FSimilarToolCallsThreshold <> AValue then
+  begin
+    FSimilarToolCallsThreshold := AValue;
     InvalidateLayout;
   end;
 end;
