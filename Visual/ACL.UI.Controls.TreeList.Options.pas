@@ -254,6 +254,7 @@ type
     FBorders: TACLBorders;
     FCheckBoxes: Boolean;
     FColumns: TACLTreeListOptionsViewColumns;
+    FGroupExpandButtonAlignment: TLeftRight;
     FGroupHeight: Integer;
     FGroupStyle: TACLTreeListGroupStyle;
     FNodes: TACLTreeListOptionsViewNodes;
@@ -261,6 +262,7 @@ type
     procedure SetBorders(AValue: TACLBorders);
     procedure SetCheckBoxes(AValue: Boolean);
     procedure SetColumns(AValue: TACLTreeListOptionsViewColumns);
+    procedure SetGroupExpandButtonAlignment(AValue: TLeftRight);
     procedure SetGroupHeight(const Value: Integer);
     procedure SetGroupStyle(AValue: TACLTreeListGroupStyle);
     procedure SetNodes(AValue: TACLTreeListOptionsViewNodes);
@@ -275,6 +277,8 @@ type
     property Borders: TACLBorders read FBorders write SetBorders default acAllBorders;
     property Columns: TACLTreeListOptionsViewColumns read FColumns write SetColumns;
     property Nodes: TACLTreeListOptionsViewNodes read FNodes write SetNodes;
+    property GroupExpandButtonAlignment: TLeftRight read FGroupExpandButtonAlignment
+      write SetGroupExpandButtonAlignment default taRightJustify;
     property GroupHeight: Integer read FGroupHeight write SetGroupHeight default tlAutoHeight;
     property GroupStyle: TACLTreeListGroupStyle read FGroupStyle write SetGroupStyle default gsClassic;
     property CheckBoxes: Boolean read FCheckBoxes write SetCheckBoxes default False; // last!
@@ -662,6 +666,7 @@ end;
 constructor TACLTreeListOptionsView.Create(const ATreeList: IACLTreeListOptionsListener);
 begin
   inherited Create(ATreeList);
+  FGroupExpandButtonAlignment := taRightJustify;
   FGroupHeight := tlAutoHeight;
   FBorders := acAllBorders;
   FColumns := CreateColumns;
@@ -692,6 +697,7 @@ begin
     Borders := TACLTreeListOptionsView(Source).Borders;
     Columns := TACLTreeListOptionsView(Source).Columns;
     Nodes := TACLTreeListOptionsView(Source).Nodes;
+    GroupExpandButtonAlignment := TACLTreeListOptionsView(Source).GroupExpandButtonAlignment;
     GroupHeight := TACLTreeListOptionsView(Source).GroupHeight;
     GroupStyle := TACLTreeListOptionsView(Source).GroupStyle;
     CheckBoxes := TACLTreeListOptionsView(Source).CheckBoxes;
@@ -719,6 +725,15 @@ end;
 procedure TACLTreeListOptionsView.SetColumns(AValue: TACLTreeListOptionsViewColumns);
 begin
   FColumns.Assign(AValue);
+end;
+
+procedure TACLTreeListOptionsView.SetGroupExpandButtonAlignment(AValue: TLeftRight);
+begin
+  if FGroupExpandButtonAlignment <> AValue then
+  begin
+    FGroupExpandButtonAlignment := AValue;
+    Changed([apcStruct]);
+  end;
 end;
 
 procedure TACLTreeListOptionsView.SetGroupHeight(const Value: Integer);
