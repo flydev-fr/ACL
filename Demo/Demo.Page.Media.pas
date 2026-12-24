@@ -259,6 +259,7 @@ begin
   FList.OnEditing := HandlerEditing;
 
   FSearch.FocusControl := FList;
+  FSearch.BorderRadius := 8;
 
   FDropTarget := TACLDropTarget.Create(Self);
   FDropTarget.Target := FList;
