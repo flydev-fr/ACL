@@ -1,0 +1,23 @@
+program ACLDemo;
+
+{$R ACLDemo.res}
+
+uses
+  Vcl.Forms,
+  Demo.Pages in 'Demo.Pages.pas',
+  Demo.Data in 'Demo.Data.pas',
+  Demo.Page.Media in 'Demo.Page.Media.pas',
+  Demo.Page.Editors in 'Demo.Page.Editors.pas',
+  Demo.Page.Graphics in 'Demo.Page.Graphics.pas',
+  Demo.Page.Routing in 'Demo.Page.Routing.pas',
+  Demo.Page.Tools in 'Demo.Page.Tools.pas',
+  Demo.Page.Settings in 'Demo.Page.Settings.pas',
+  Demo.Main in 'Demo.Main.pas';
+
+begin
+  Application.Initialize;
+  Application.MainFormOnTaskbar := True;
+  Application.Title := 'ACL Demo';
+  Application.CreateForm(TMainForm, MainForm);
+  Application.Run;
+end.

@@ -1,2 +1,5 @@
 ﻿*.dcu
 */__history/*
+Demo/bin/
+Demo/dcu/
+Demo/ACLDemo.res
