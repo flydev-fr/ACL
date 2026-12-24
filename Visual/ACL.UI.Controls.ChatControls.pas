@@ -253,6 +253,7 @@ type
     procedure AlignControls(AControl: TControl; var Rect: TRect); override;
     procedure BoundsChanged; override;
     function GetFooterRect: TRect;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     procedure Paint; override;
     procedure ResourceChanged; override;
@@ -881,6 +882,14 @@ begin
     Result := FCaptionSend <> DefaultCaptionSend
   else
     Result := FCaptionStop <> DefaultCaptionStop;
+end;
+
+// A click anywhere in the frame, the hint line included, gives the keyboard to the editor.
+procedure TACLPromptInput.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  inherited;
+  if (Button = mbLeft) and Enabled then
+    SetFocus;
 end;
 
 procedure TACLPromptInput.Notification(AComponent: TComponent; Operation: TOperation);
