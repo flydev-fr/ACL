@@ -84,6 +84,9 @@ type
     procedure InitializeResources; override;
   public
     procedure DrawBorders(ACanvas: TCanvas; const R: TRect; AHot, AFocused: Boolean);
+    // Fills the editor and draws its frame with round corners; ARadius is in pixels.
+    procedure DrawRounded(ACanvas: TCanvas; const R: TRect;
+      AHot, AFocused, AEnabled: Boolean; ARadius: Integer);
     //# Properties
     property ColorsContent[Enabled: Boolean]: TColor read GetContentColor;
     property ColorsText[Enabled: Boolean]: TColor read GetTextColor;
@@ -248,6 +251,7 @@ type
     ButtonsIndent = 1;
   strict private
     FAutoSelect: Boolean;
+    FBorderRadius: Integer;
     FBorders: Boolean;
     FInplace: Boolean;
     FStyle: TACLStyleEdit;
@@ -259,6 +263,7 @@ type
 
     procedure CalculateTextPadding;
     //# Setters
+    procedure SetBorderRadius(AValue: Integer);
     procedure SetBorders(AValue: Boolean);
     procedure SetStyle(AValue: TACLStyleEdit);
     procedure SetStyleButton(AValue: TACLStyleButton);
@@ -296,6 +301,8 @@ type
     procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
     procedure MouseUpdateCursor(const P: TPoint); virtual;
     //# Properties
+    // Radius of the corners at 96 dpi. Above zero, the corners show what is behind the editor.
+    property BorderRadius: Integer read FBorderRadius write SetBorderRadius default 0;
     property Borders: Boolean read FBorders write SetBorders default True;
     property EditBox: TACLEditSubClass read FEditBox implements IACLEditActions;
     property Inplace: Boolean read FInplace;
@@ -524,6 +531,17 @@ end;
 procedure TACLStyleEdit.DrawBorders(ACanvas: TCanvas; const R: TRect; AHot, AFocused: Boolean);
 begin
   acDrawFrame(ACanvas, R, GetBorderColor(AHot, AFocused));
+end;
+
+procedure TACLStyleEdit.DrawRounded(ACanvas: TCanvas; const R: TRect;
+  AHot, AFocused, AEnabled: Boolean; ARadius: Integer);
+var
+  LRect: TRect;
+begin
+  acFillRect(ACanvas, R, TAlphaColor.FromColor(GetBorderColor(AHot, AFocused)), ARadius);
+  LRect := R;
+  LRect.Inflate(-1);
+  acFillRect(ACanvas, LRect, TAlphaColor.FromColor(GetContentColor(AEnabled)), ARadius - 1);
 end;
 
 function TACLStyleEdit.GetBorderColor(AHot, AFocused: Boolean): TColor;
@@ -1432,6 +1450,8 @@ begin
   CalculateButtons(ARect, ButtonsIndent * Trunc(FCurrentPPI / acDefaultDpi));
   if Borders then
     ARect.Inflate(-InnerBorderSize);
+  if Borders and (BorderRadius > 0) then // keep the text out of the corners
+    ARect.Inflate(-dpiApply(BorderRadius, FCurrentPPI) div 2, 0);
   CalculateContent(ARect);
 end;
 
@@ -1497,7 +1517,12 @@ end;
 procedure TACLCustomEdit.InvalidateBorders;
 begin
   if Borders and HandleAllocated and not (csDestroying in ComponentState) then
-    acInvalidateBorders(Self, ClientRect, TRect.CreateMargins(BorderSize));
+  begin
+    if BorderRadius > 0 then
+      Invalidate // a round frame goes deeper than the border's width
+    else
+      acInvalidateBorders(Self, ClientRect, TRect.CreateMargins(BorderSize));
+  end;
 end;
 
 procedure TACLCustomEdit.MouseEnter;
@@ -1543,11 +1568,19 @@ end;
 
 procedure TACLCustomEdit.Paint;
 begin
-  acFillRect(Canvas, ClientRect, Style.ColorsContent[Enabled]);
-  if Borders then
-    Style.DrawBorders(Canvas, ClientRect,
+  if Borders and (BorderRadius > 0) then
+    Style.DrawRounded(Canvas, ClientRect,
       not (csDesigning in ComponentState) and MouseInClient,
-      not (csDesigning in ComponentState) and Focused);
+      not (csDesigning in ComponentState) and Focused, Enabled,
+      dpiApply(BorderRadius, FCurrentPPI))
+  else
+  begin
+    acFillRect(Canvas, ClientRect, Style.ColorsContent[Enabled]);
+    if Borders then
+      Style.DrawBorders(Canvas, ClientRect,
+        not (csDesigning in ComponentState) and MouseInClient,
+        not (csDesigning in ComponentState) and Focused);
+  end;
   PaintCore;
   CallNotifyEvent(Self, OnPaint);
 end;
@@ -1555,6 +1588,20 @@ end;
 procedure TACLCustomEdit.PaintCore;
 begin
   SubClasses.Draw(Canvas);
+end;
+
+procedure TACLCustomEdit.SetBorderRadius(AValue: Integer);
+begin
+  AValue := Max(AValue, 0);
+  if AValue <> FBorderRadius then
+  begin
+    FBorderRadius := AValue;
+    // the parent is drawn behind the corners
+    Transparent := AValue > 0;
+    if HandleAllocated then
+      Calculate(ClientRect);
+    Invalidate;
+  end;
 end;
 
 procedure TACLCustomEdit.SetBorders(AValue: Boolean);
