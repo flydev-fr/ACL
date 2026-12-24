@@ -10,8 +10,10 @@ uses
   System.Types,
   System.UITypes,
   Vcl.Controls,
+  Vcl.Graphics,
   Vcl.Menus,
   ACL.Classes.StringList,
+  ACL.Graphics,
   ACL.Threading,
   ACL.Threading.Pool,
   ACL.UI.Controls.Buttons,
@@ -72,6 +74,8 @@ type
     procedure HandlerCancel(Sender: TObject);
     procedure HandlerClear(Sender: TObject);
     procedure HandlerDelete(Sender: TObject);
+    procedure HandlerDrawGroup(Sender: TObject; ACanvas: TCanvas;
+      const R: TRect; AGroup: TACLTreeListGroup; var AHandled: Boolean);
     procedure HandlerDrop(Sender: TACLDropTarget; Shift: TShiftState; P: TPoint; Action: TACLDropAction);
     procedure HandlerDropOver(Sender: TACLDropTarget; Shift: TShiftState; P: TPoint;
       var Hint: string; var Allow: Boolean; var Action: TACLDropAction);
@@ -249,6 +253,8 @@ begin
   FList.OptionsCustomizing.ColumnVisibility := True;
   FList.OptionsSelection.MultiSelect := True;
   FList.OptionsView.Columns.AutoWidth := True;
+  FList.OptionsView.GroupExpandButtonAlignment := taLeftJustify;
+  FList.OnCustomDrawGroup := HandlerDrawGroup;
   FList.OnCanDeleteSelected := HandlerCanDelete;
   FList.OnEditing := HandlerEditing;
 
@@ -465,6 +471,23 @@ end;
 procedure TMediaPage.HandlerDelete(Sender: TObject);
 begin
   FList.DeleteSelected;
+end;
+
+procedure TMediaPage.HandlerDrawGroup(Sender: TObject; ACanvas: TCanvas;
+  const R: TRect; AGroup: TACLTreeListGroup; var AHandled: Boolean);
+var
+  LSize: TSize;
+  LTop: Integer;
+begin
+  // The group's name in the header font, then the number of tracks in another color.
+  LSize := acTextSize(ACanvas, AGroup.Caption);
+  LTop := R.Top + (R.Height - LSize.cy) div 2;
+  acTextOut(ACanvas, R.Left, LTop, AGroup.Caption);
+  ACanvas.Font.Style := [];
+  ACanvas.Font.Color := TColor($FF9B3C);
+  acTextOut(ACanvas, R.Left + LSize.cx + Scale(12), LTop,
+    Format('%d tracks', [AGroup.Links.Count]));
+  AHandled := True;
 end;
 
 procedure TMediaPage.HandlerDrop(Sender: TACLDropTarget;
