@@ -510,6 +510,7 @@ type
     procedure HandlerSuggestionsChanged(Sender: TObject);
     procedure HandlerTimer(Sender: TObject);
     //# Messages
+    procedure CMHintShow(var Message: TCMHintShow); message CM_HINTSHOW;
     procedure CMMouseLeave(var Message: TMessage); message CM_MOUSELEAVE;
     procedure WMGetDlgCode(var Message: TWMGetDlgCode); message WM_GETDLGCODE;
   protected
@@ -546,6 +547,7 @@ type
     procedure DrawLayout(ALayout: TACLTextLayout; const R: TRect);
     procedure DrawMessage(AMessage: TACLChatMessage; APass: TDrawPass);
     procedure DrawRoundRect(const R: TRect; ARadius: Integer; AFill, AStroke: TAlphaColor);
+    procedure DrawCopyButton(const R: TRect; const AHitTest: TACLChatHitTest; APass: TDrawPass);
     procedure DrawStateIcon(const R: TRect; AState: TACLChatToolCallState; AAnimated: Boolean);
     procedure DrawTextLine(const S: string; const R: TRect; AFont: TFontId;
       AColor: TColorId; AAlignment: TAlignment = taLeftJustify);
@@ -1953,6 +1955,19 @@ begin
   UpdateAnimation;
 end;
 
+procedure TACLChatView.CMHintShow(var Message: TCMHintShow);
+begin
+  // The icon buttons have no caption: their name is shown as a hint.
+  case FHot.Kind of
+    chkCopy:
+      Message.HintInfo^.HintStr := FCaptions[ccpCopy];
+    chkCopyCode:
+      Message.HintInfo^.HintStr := FCaptions[ccpCopyCode];
+  else
+    inherited;
+  end;
+end;
+
 procedure TACLChatView.CMMouseLeave(var Message: TMessage);
 begin
   inherited;
@@ -1968,9 +1983,10 @@ function TACLChatView.CopyButtonSize: TSize;
 var
   LSize: TSize;
 begin
-  Result := ButtonSize(FCaptions[ccpCopy]);
-  LSize := ButtonSize(FCaptions[ccpCopied]);
-  Result.cx := Max(Result.cx, LSize.cx);
+  // An icon button: a square as high as the text buttons.
+  LSize := ButtonSize(FCaptions[ccpCopy]);
+  Result.cy := LSize.cy;
+  Result.cx := LSize.cy;
 end;
 
 procedure TACLChatView.CopyCode(AMessage: TACLChatMessage; ABlockIndex: Integer);
@@ -2798,6 +2814,7 @@ begin
   if not LHot.SameAs(FHot) then
   begin
     FHot := LHot;
+    Application.CancelHint;
     if LHot.IsClickable then
       Cursor := crHandPoint
     else
@@ -3013,6 +3030,7 @@ begin
   ControlStyle := ControlStyle + [csOpaque, csCaptureMouse] - [csAcceptsControls];
   FDefaultSize := TSize.Create(320, 400);
   FBorders := acAllBorders;
+  ShowHint := True;
   for LCaption := Low(TACLChatCaption) to High(TACLChatCaption) do
     FCaptions[LCaption] := DefaultCaptions[LCaption];
   FCopied.Reset;
@@ -3670,7 +3688,6 @@ end;
 procedure TACLChatView.DrawMessage(AMessage: TACLChatMessage; APass: TDrawPass);
 var
   LBlock: TACLChatBlock;
-  LCaption: string;
   LClip: TRect;
   LHitTest: TACLChatHitTest;
   LOrigin: TPoint;
@@ -3760,26 +3777,57 @@ begin
         Continue;
       LHitTest.Kind := chkCopyCode;
       LHitTest.Index := I;
-      if FCopied.SameAs(LHitTest) then
-        LCaption := FCaptions[ccpCopied]
-      else if AMessage = FHot.Message then
-        LCaption := FCaptions[ccpCopy]
-      else
-        Continue;
-      DrawButton(ChatShift(LBlock.CopyRect, LOrigin), LCaption, LHitTest, True, APass);
+      if FCopied.SameAs(LHitTest) or (AMessage = FHot.Message) then
+        DrawCopyButton(ChatShift(LBlock.CopyRect, LOrigin), LHitTest, APass);
     end;
 
     if not AMessage.FCopyRect.IsEmpty then
     begin
       LHitTest.Kind := chkCopy;
       LHitTest.Index := -1;
-      if FCopied.SameAs(LHitTest) then
-        LCaption := FCaptions[ccpCopied]
-      else
-        LCaption := FCaptions[ccpCopy];
-      DrawButton(ChatShift(AMessage.FCopyRect, LOrigin), LCaption, LHitTest, True, APass);
+      DrawCopyButton(ChatShift(AMessage.FCopyRect, LOrigin), LHitTest, APass);
     end;
   end;
+end;
+
+procedure TACLChatView.DrawCopyButton(const R: TRect; const AHitTest: TACLChatHitTest; APass: TDrawPass);
+var
+  LColor: TAlphaColor;
+  LFill: TAlphaColor;
+  LHot: Boolean;
+  LOffset: Integer;
+  LRect: TRect;
+  LSize: Integer;
+begin
+  if APass <> dpShapes then
+    Exit;
+  // Two sheets, one over the other; a check mark for a moment once the text is copied.
+  LHot := FHot.SameAs(AHitTest);
+  if LHot and FPressed.SameAs(AHitTest) then
+    LFill := acChatBlend(FColors[ccText], FColors[ccBackground], 46)
+  else if LHot then
+    LFill := FColors[ccHover]
+  else
+    LFill := FColors[ccBackground];
+  DrawRoundRect(R, Scale(4), LFill, FColors[ccBorder]);
+  if FCopied.SameAs(AHitTest) then
+  begin
+    DrawStateIcon(R, ctsDone, False);
+    Exit;
+  end;
+  if LHot then
+    LColor := FColors[ccText]
+  else
+    LColor := FColors[ccMuted];
+  LSize := Scale(7);
+  LOffset := Scale(3);
+  LRect.Left := R.CenterPoint.X - (LSize + LOffset) div 2;
+  LRect.Top := R.CenterPoint.Y - (LSize + LOffset) div 2;
+  LRect.Right := LRect.Left + LSize;
+  LRect.Bottom := LRect.Top + LSize;
+  DrawRoundRect(LRect, Scale(2), TAlphaColor.None, LColor);
+  LRect.Offset(LOffset, LOffset);
+  DrawRoundRect(LRect, Scale(2), LFill, LColor);
 end;
 
 procedure TACLChatView.DrawStateIcon(const R: TRect; AState: TACLChatToolCallState; AAnimated: Boolean);
