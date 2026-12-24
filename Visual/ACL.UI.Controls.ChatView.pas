@@ -1177,7 +1177,8 @@ end;
 
 function TACLChatThinking.IsEmpty: Boolean;
 begin
-  Result := not Active and (FText = '');
+  // An agent may open a thinking block and send no text for it: the busy row already says it is working.
+  Result := FText = '';
 end;
 
 procedure TACLChatThinking.SetActive(AValue: Boolean);
