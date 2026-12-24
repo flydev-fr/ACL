@@ -85,3 +85,48 @@ LPanel.Parent := FSite;
 - `TACLTrayIcon`: falls back to `Application.Icon`; if the program has no icon resource, give one (`Icon.Handle := LoadIcon(0, IDI_INFORMATION)`), then `IconVisible := True`; `BalloonHint(title, text, tbiInfo)`.
 - `TACLUIInsightSearchBox`: finds a control of its form by caption and shows where it is. Set `Mode := isemEdit` after the box has a parent.
 - `TACLScrollBar`: horizontal by default, thickness from the skin; `SetScrollParams(Min, Max, Position, Page)`, the position runs from `Min` to `Max - Page + 1`; `OnScroll` gets `scEndScroll` once per gesture.
+
+## A conversation with an agent
+
+Two units, not on the IDE palette: create the controls in code. `Demo.Page.Assistant.pas` uses all of it with a fake agent.
+
+- `ACL.UI.Controls.ChatView`: `TACLChatView`, the scrolling conversation. Messages, the thinking block, tool calls, the task list and formatted text are objects inside it, not controls.
+- `ACL.UI.Controls.ChatControls`: `TACLPromptInput` (composer), `TACLModelPicker`, `TACLTypingIndicator`, `TACLThinkingState` (status line with a moving highlight).
+
+```pascal
+FChat.BeginUpdate;                       // several changes, one layout
+try
+  FChat.AddMessage(crUser, AQuestion);   // user text is never read as markup
+  FAnswer := FChat.AddMessage(crAssistant, '', 'Claude Code');
+  FAnswer.Busy := True;                  // dots, Status with a highlight, seconds after 3 s
+  FAnswer.Thinking.Active := True;       // "Thinking..." then "Thought for 4 s", collapsed
+finally
+  FChat.EndUpdate;
+end;
+FAnswer.Thinking.AppendText(AChunk);
+LCall := FChat.AddToolCall(FAnswer, 'read_parkings', 'site=Nord');   // running
+LCall.Input := '{ "site": "Nord" }';
+FChat.SetToolCallState(LCall, ctsDone, AResult);                     // or ctsFailed
+FAnswer.Todo.Add('Find the parking', tdsInProgress);
+FAnswer.Todo[0].State := tdsDone;
+FChat.AppendText(FAnswer, AChunk);       // streaming: only this message is laid out again
+FAnswer.Busy := False;                   // the tool calls fold to "2 tool calls, 1 failed"
+```
+
+- Roles: `crUser` (bubble on the right), `crAssistant` (full width, `Caption` above), `crNotice` (small, centred), `crError` (alert colours; `CanRetry := True` adds the button, `OnRetry` gets the message).
+- The view follows the end of the conversation until the user scrolls up; then it stays and shows a button to go back down. Do not call `ScrollToBottom` after each chunk.
+- Assistant text is light markdown: paragraphs, `**bold**`, `*italic*`, `` `code` ``, `-` and `1.` lists, `>` quotes, `#` headings, `---`, fenced code, `[text](url)`. No tables. To use another parser, give `MarkdownProvider` an `IACLChatMarkdownProvider`: its `Parse` calls `BeginBlock`, `AddText`, `AddLineBreak`, `EndBlock` on the builder it receives (`TDemoMarkdownProvider` in the demo). `nil` gives the built-in parser back.
+- A link calls `OnLinkClick`; left unhandled, an http, https or mailto link is opened by the system. `OnCopy` can change the text before it reaches the clipboard.
+- Empty state: `EmptyTitle`, `EmptyHint`, `Suggestions` (chips) and `OnSuggestionClick`.
+- The texts the view shows itself ("Copy", "Thought for %d s", "%d tool calls") are in `Captions[]`: set them to translate.
+- `TACLPromptInput` sets its own height from its text, up to `MaxRows`: use `Align := alBottom` and create it before the `alClient` chat view. Enter calls `OnSend` with the text and clears it, Shift+Enter breaks the line. While `Busy` the button reads Stop and calls `OnStop`. `Enabled := False` shows `DisabledReason` in place of `HintText`. `Accessory := Picker` puts a control at the left of the bottom line.
+- `TACLModelPicker`: `AddItem(Caption, SubCaption, Hint)`; `Available := False` lists the item greyed, with its hint as the reason; `ItemIndex`, `Selected`, `OnChange`.
+- `TACLTypingIndicator` and `TACLThinkingState` draw nothing moving until `Active := True`. With the animations of Windows turned off, both stay still and the text is plain.
+
+Pitfalls:
+
+- `Busy` runs a timer inside the view. Set it back to `False` on every way out (end, failure, Stop), or the row keeps counting seconds.
+- A message, a tool call or a task belongs to the view: after `DeleteMessage` or `Clear`, drop your references to them. Stop your own timer before the page is destroyed.
+- Inline code keeps the text font, with a background: `TACLTextLayout` has one font per layout. Only fenced blocks are monospace.
+- There is no selection of text with the mouse: copying is per message (button, context menu, Ctrl+C on the focused message) or per code block.
+- `TACLMemo` has no placeholder text, so `TACLPromptInput` has none: say what to type in `HintText`.

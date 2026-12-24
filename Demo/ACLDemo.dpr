@@ -11,6 +11,7 @@ uses
   Demo.Page.Graphics in 'Demo.Page.Graphics.pas',
   Demo.Page.Routing in 'Demo.Page.Routing.pas',
   Demo.Page.Tools in 'Demo.Page.Tools.pas',
+  Demo.Page.Assistant in 'Demo.Page.Assistant.pas',
   Demo.Page.Settings in 'Demo.Page.Settings.pas',
   Demo.Main in 'Demo.Main.pas';
 
