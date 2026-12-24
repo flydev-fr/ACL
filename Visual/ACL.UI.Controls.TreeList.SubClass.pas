@@ -2040,6 +2040,8 @@ begin
     LSize := SubClass.Style.GroupHeaderExpandButton.FrameSize;
     if SubClass.OptionsView.GroupExpandButtonAlignment = taLeftJustify then
     begin
+      // before a caption the button looks like the one of a node
+      LSize := SubClass.Style.RowExpandButton.FrameSize;
       FExpandButtonRect := R;
       FExpandButtonRect.Right := R.Left + LSize.cx;
       FExpandButtonRect.CenterVert(LSize.cy);
@@ -2079,7 +2081,12 @@ begin
   // Buttons
   SubClass.Style.DrawCheckMark(ACanvas, CheckBoxRect, CheckBoxState, Group.CheckBoxState);
   if ExpandButtonVisible then
-    SubClass.Style.DrawGroupExpandButton(ACanvas, ExpandButtonRect, Group.Expanded);
+  begin
+    if SubClass.OptionsView.GroupExpandButtonAlignment = taLeftJustify then
+      SubClass.Style.DrawRowExpandButton(ACanvas, ExpandButtonRect, Group.Expanded, False)
+    else
+      SubClass.Style.DrawGroupExpandButton(ACanvas, ExpandButtonRect, Group.Expanded);
+  end;
 
   // Caption
   SubClass.StylePrepareFont(ACanvas, TACLStyleTreeList.IndexGroupHeaderFont);
