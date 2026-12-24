@@ -423,6 +423,8 @@ type
 
   TACLChatMessageEvent = procedure (Sender: TObject; AMessage: TACLChatMessage) of object;
   TACLChatCopyEvent = procedure (Sender: TObject; AMessage: TACLChatMessage; var AText: string) of object;
+  // Called with the filled context menu right before it is shown: restyle it or add items.
+  TACLChatPopupMenuEvent = procedure (Sender: TObject; AMenu: TACLPopupMenu) of object;
   TACLChatLinkEvent = procedure (Sender: TObject; const ALink: string; var AHandled: Boolean) of object;
   TACLChatSuggestionEvent = procedure (Sender: TObject; AIndex: Integer; const AText: string) of object;
 
@@ -482,6 +484,7 @@ type
     FUpdateCount: Integer;
 
     FOnCopy: TACLChatCopyEvent;
+    FOnPopupMenu: TACLChatPopupMenuEvent;
     FOnLinkClick: TACLChatLinkEvent;
     FOnRetry: TACLChatMessageEvent;
     FOnSuggestionClick: TACLChatSuggestionEvent;
@@ -635,6 +638,7 @@ type
     //# Events
     property OnCopy: TACLChatCopyEvent read FOnCopy write FOnCopy;
     property OnLinkClick: TACLChatLinkEvent read FOnLinkClick write FOnLinkClick;
+    property OnPopupMenu: TACLChatPopupMenuEvent read FOnPopupMenu write FOnPopupMenu;
     property OnRetry: TACLChatMessageEvent read FOnRetry write FOnRetry;
     property OnSuggestionClick: TACLChatSuggestionEvent read FOnSuggestionClick write FOnSuggestionClick;
   end;
@@ -2754,6 +2758,8 @@ begin
     Add('-', -1);
     Add(FCaptions[ccpRetry], 3);
   end;
+  if Assigned(FOnPopupMenu) then
+    FOnPopupMenu(Self, FMenu);
   FMenu.Popup(AScreenPoint.X, AScreenPoint.Y);
 end;
 
