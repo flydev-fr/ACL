@@ -937,6 +937,9 @@ type
 
   TACLTreeListColumnClickEvent = procedure (Sender: TObject;
     AIndex: Integer; var AHandled: Boolean) of object;
+  // R is the rectangle of the group's caption. Set AHandled to replace the default text.
+  TACLTreeListCustomDrawGroupEvent = procedure (Sender: TObject;
+    ACanvas: TCanvas; const R: TRect; AGroup: TACLTreeListGroup; var AHandled: Boolean) of object;
   TACLTreeListCustomDrawNodeEvent = procedure (Sender: TObject;
     ACanvas: TCanvas; const R: TRect; ANode: TACLTreeListNode; var AHandled: Boolean) of object;
   TACLTreeListCustomDrawNodeCellEvent = procedure (Sender: TObject;
@@ -1000,6 +1003,7 @@ type
     FOnColumnClick: TACLTreeListColumnClickEvent;
     FOnCompare: TACLTreeListNodeCompareEvent;
     FOnCustomDrawColumnBar: TACLCustomDrawEvent;
+    FOnCustomDrawGroup: TACLTreeListCustomDrawGroupEvent;
     FOnCustomDrawNode: TACLTreeListCustomDrawNodeEvent;
     FOnCustomDrawNodeCell: TACLTreeListCustomDrawNodeCellEvent;
     FOnCustomDrawNodeCellValue: TACLTreeListCustomDrawNodeCellEvent;
@@ -1118,6 +1122,7 @@ type
 
     // CustomDraw Events
     function DoCustomDrawColumnBar(ACanvas: TCanvas; const R: TRect): Boolean; virtual;
+    function DoCustomDrawGroup(ACanvas: TCanvas; const R: TRect; AGroup: TACLTreeListGroup): Boolean; virtual;
     function DoCustomDrawNode(ACanvas: TCanvas; const R: TRect; ANode: TACLTreeListNode): Boolean; virtual;
     function DoCustomDrawNodeCell(ACanvas: TCanvas;
       var AData: TACLTreeListNodeCustomDrawData): Boolean; virtual;
@@ -1322,6 +1327,7 @@ type
     property OnColumnClick: TACLTreeListColumnClickEvent read FOnColumnClick write FOnColumnClick;
     property OnCompare: TACLTreeListNodeCompareEvent read FOnCompare write FOnCompare;
     property OnCustomDrawColumnBar: TACLCustomDrawEvent read FOnCustomDrawColumnBar write FOnCustomDrawColumnBar;
+    property OnCustomDrawGroup: TACLTreeListCustomDrawGroupEvent read FOnCustomDrawGroup write FOnCustomDrawGroup;
     property OnCustomDrawNode: TACLTreeListCustomDrawNodeEvent read FOnCustomDrawNode write FOnCustomDrawNode;
     property OnCustomDrawNodeCell: TACLTreeListCustomDrawNodeCellEvent read FOnCustomDrawNodeCell write FOnCustomDrawNodeCell;
     property OnCustomDrawNodeCellValue: TACLTreeListCustomDrawNodeCellEvent read FOnCustomDrawNodeCellValue write FOnCustomDrawNodeCellValue;
@@ -1996,8 +2002,17 @@ begin
   FTextRect.Content(GetContentOffsets);
   Inc(FTextRect.Left, Owner.ViewportX);
 
-  CalculateExpandButton(FTextRect);
-  CalculateCheckBox(FTextRect);
+  if SubClass.OptionsView.GroupExpandButtonAlignment = taLeftJustify then
+  begin
+    // the button goes after the check box, before the caption
+    CalculateCheckBox(FTextRect);
+    CalculateExpandButton(FTextRect);
+  end
+  else
+  begin
+    CalculateExpandButton(FTextRect);
+    CalculateCheckBox(FTextRect);
+  end;
 end;
 
 function TACLTreeListGroupViewInfo.CalculateAutoHeight: Integer;
@@ -2023,9 +2038,19 @@ begin
   if ExpandButtonVisible then
   begin
     LSize := SubClass.Style.GroupHeaderExpandButton.FrameSize;
-    FExpandButtonRect := R.Split(srRight, LSize.cx);
-    FExpandButtonRect.CenterVert(LSize.cy);
-    R.Right := ExpandButtonRect.Left - FIndentBetweenElements;
+    if SubClass.OptionsView.GroupExpandButtonAlignment = taLeftJustify then
+    begin
+      FExpandButtonRect := R;
+      FExpandButtonRect.Right := R.Left + LSize.cx;
+      FExpandButtonRect.CenterVert(LSize.cy);
+      R.Left := ExpandButtonRect.Right + FIndentBetweenElements;
+    end
+    else
+    begin
+      FExpandButtonRect := R.Split(srRight, LSize.cx);
+      FExpandButtonRect.CenterVert(LSize.cy);
+      R.Right := ExpandButtonRect.Left - FIndentBetweenElements;
+    end;
   end;
 end;
 
@@ -2061,7 +2086,12 @@ begin
   LRect := TextRect;
   LText := Group.Caption;
   LSize := acTextSize(ACanvas, LText);
-  if LSize.Height <= LRect.Height then
+  if SubClass.DoCustomDrawGroup(ACanvas, LRect, Group) then
+  begin
+    // the handler may have changed the font
+    SubClass.StylePrepareFont(ACanvas, TACLStyleTreeList.IndexGroupHeaderFont);
+  end
+  else if LSize.Height <= LRect.Height then
   begin
     acTextEllipsize(ACanvas, LText, LSize, LRect.Width);
     LRect.CenterVert(LSize.Height);
@@ -5570,6 +5600,14 @@ begin
   Result := False;
   if Assigned(OnCustomDrawColumnBar) then
     OnCustomDrawColumnBar(Self, ACanvas, R, Result);
+end;
+
+function TACLTreeListSubClass.DoCustomDrawGroup(
+  ACanvas: TCanvas; const R: TRect; AGroup: TACLTreeListGroup): Boolean;
+begin
+  Result := False;
+  if Assigned(OnCustomDrawGroup) then
+    OnCustomDrawGroup(Self, ACanvas, R, AGroup, Result);
 end;
 
 function TACLTreeListSubClass.DoCustomDrawNode(
