@@ -1,0 +1,1283 @@
+unit Gtk4Widgets;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, Types, Math, LCLType, LMessages, LCLProc, Controls, Forms, Graphics, LCLMessageGlue, LazUTF8,
+  gtk4, Gtk4Proc, Gtk4Objects;
+
+type
+  TGtk4Window = class;
+
+  TGtk4Widget = class
+  private
+    FBounds: TRect;
+    FLCLObject: TWinControl;
+    FNeedsPaint: Boolean;
+    FPaintNode: PGskRenderNode;
+    FPaintSize: TSize;
+    FParent: TGtk4Widget;
+    FWidget: PGtkWidget;
+    procedure DropPaintNode;
+  protected
+    procedure Allocated(AWidth, AHeight: Integer); virtual;
+    procedure CreateWidget;
+    procedure Measure(AOrientation: GtkOrientation; out AMinimum, ANatural: Integer); virtual;
+    procedure Paint(ACairo: Pcairo_t; AWidth, AHeight: Integer);
+    procedure Snapshot(ASnapshot: PGtkSnapshot);
+  public
+    constructor Create(ALCLObject: TWinControl; const AParams: TCreateParams); virtual;
+    destructor Destroy; override;
+    function ClientSize: TSize;
+    function DeliverMessage(var AMessage): LRESULT;
+    procedure Invalidate;
+    function OffsetInTopLevel: TPoint;
+    function ScreenOrigin: TPoint;
+    procedure SetBounds(const ARect: TRect); virtual;
+    procedure SetChildOrder(AChild: TGtk4Widget; AOnTop: Boolean);
+    procedure SetCursor(ACursor: PGdkCursor);
+    procedure SetEnabled(AValue: Boolean);
+    procedure SetParent(AParent: TGtk4Widget);
+    procedure SetVisible(AValue: Boolean); virtual;
+    function TopLevel: TGtk4Window;
+    function Visible: Boolean;
+    property Bounds: TRect read FBounds;
+    property LCLObject: TWinControl read FLCLObject;
+    property Parent: TGtk4Widget read FParent;
+    property Widget: PGtkWidget read FWidget;
+  end;
+
+  TGtk4Window = class(TGtk4Widget)
+  private
+    FFocus: TGtk4Widget;
+    FMinSize: TSize;
+    FPosition: TPoint;
+    FWindow: PGtkWindow;
+  protected
+    procedure Allocated(AWidth, AHeight: Integer); override;
+    procedure Measure(AOrientation: GtkOrientation; out AMinimum, ANatural: Integer); override;
+  public
+    constructor Create(ALCLObject: TWinControl; const AParams: TCreateParams); override;
+    destructor Destroy; override;
+    procedure ActiveChanged;
+    procedure Activate;
+    procedure SetBounds(const ARect: TRect); override;
+    procedure SetMinSize(AWidth, AHeight: Integer);
+    procedure SetTitle(const ATitle: string);
+    procedure SetVisible(AValue: Boolean); override;
+    property Focus: TGtk4Widget read FFocus;
+    property Position: TPoint read FPosition;
+    property Window: PGtkWindow read FWindow;
+  end;
+
+  TGtk4EventHook = function(AWindow: TGtk4Window; AEvent: PGdkEvent): Boolean of object;
+
+  PGtk4LCLWidget = ^TGtk4LCLWidget;
+  TGtk4LCLWidget = record
+    Parent: GtkWidget;
+    Handle: TGtk4Widget;
+  end;
+
+function Gtk4LCLWidgetGetType: GType;
+function Gtk4HandleFromWidget(AWidget: PGtkWidget): TGtk4Widget;
+function Gtk4IsHandle(AHandle: PtrUInt): Boolean;
+function Gtk4HandleCount: Integer;
+function Gtk4HandleAt(AIndex: Integer): TGtk4Widget;
+
+procedure Gtk4AddEventHook(AHook: TGtk4EventHook);
+procedure Gtk4RemoveEventHook(AHook: TGtk4EventHook);
+function Gtk4ProcessEvent(AWindow: TGtk4Window; AEvent: PGdkEvent): Boolean;
+
+function Gtk4SetFocus(AWidget: TGtk4Widget): TGtk4Widget;
+function Gtk4SetCapture(AWidget: TGtk4Widget): TGtk4Widget;
+function Gtk4WidgetAtScreenPos(const APoint: TPoint): TGtk4Widget;
+function Gtk4CursorPos: TPoint;
+function Gtk4KeyState(AKey: Integer): SmallInt;
+procedure Gtk4HandleException;
+
+var
+  Gtk4ActiveWindow: TGtk4Window;
+  Gtk4AllocateDepth: Integer;
+  Gtk4Capture: TGtk4Widget;
+  Gtk4Focus: TGtk4Widget;
+  Gtk4Modifiers: Cardinal;
+  Gtk4MouseDown: TGtk4Widget;
+  Gtk4PointerPos: TPoint;
+  Gtk4PointerWindow: TGtk4Window;
+
+implementation
+
+var
+  FClickButton: Cardinal;
+  FClickCount: Integer;
+  FClickPos: TPoint;
+  FClickTarget: TGtk4Widget;
+  FClickTime: Cardinal;
+  FEventHooks: array of TGtk4EventHook;
+  FHandles: TFPList;
+  FIMContext: PGtkIMContext;
+  FIMText: string;
+  FKeyStates: array[Byte] of Boolean;
+  FLCLWidgetType: GType;
+  FParentClass: PGtkWidgetClass;
+  FScrollRest: Double;
+
+procedure Gtk4HandleException;
+begin
+  if Application <> nil then
+    Application.HandleException(nil);
+end;
+
+function Gtk4IsHandle(AHandle: PtrUInt): Boolean;
+begin
+  Result := (AHandle > $FFFF) and (FHandles <> nil) and (FHandles.IndexOf(Pointer(AHandle)) >= 0);
+end;
+
+function Gtk4HandleCount: Integer;
+begin
+  if FHandles = nil then
+    Result := 0
+  else
+    Result := FHandles.Count;
+end;
+
+function Gtk4HandleAt(AIndex: Integer): TGtk4Widget;
+begin
+  Result := TGtk4Widget(FHandles[AIndex]);
+end;
+
+function Gtk4HandleFromWidget(AWidget: PGtkWidget): TGtk4Widget;
+begin
+  Result := nil;
+  if (AWidget <> nil) and (FLCLWidgetType <> 0) and
+    (g_type_check_instance_is_a(PGTypeInstance(AWidget), FLCLWidgetType) <> 0) then
+    Result := PGtk4LCLWidget(AWidget)^.Handle;
+end;
+
+procedure LCLWidgetMeasure(AWidget: PGtkWidget; AOrientation: GtkOrientation; AForSize: Integer; AMinimum, ANatural,
+  AMinimumBaseline, ANaturalBaseline: PInteger); cdecl;
+var
+  LHandle: TGtk4Widget;
+  LMinimum: Integer;
+  LNatural: Integer;
+begin
+  LMinimum := 0;
+  LNatural := 0;
+  LHandle := PGtk4LCLWidget(AWidget)^.Handle;
+  if LHandle <> nil then
+    LHandle.Measure(AOrientation, LMinimum, LNatural);
+  if AMinimum <> nil then
+    AMinimum^ := LMinimum;
+  if ANatural <> nil then
+    ANatural^ := LNatural;
+  if AMinimumBaseline <> nil then
+    AMinimumBaseline^ := -1;
+  if ANaturalBaseline <> nil then
+    ANaturalBaseline^ := -1;
+end;
+
+procedure LCLWidgetSizeAllocate(AWidget: PGtkWidget; AWidth, AHeight, ABaseline: Integer); cdecl;
+var
+  LAllocation: GtkAllocation;
+  LChild: PGtkWidget;
+  LHandle: TGtk4Widget;
+  LMinimum: Integer;
+begin
+  Inc(Gtk4AllocateDepth);
+  try
+    try
+      LHandle := PGtk4LCLWidget(AWidget)^.Handle;
+      if LHandle <> nil then
+        LHandle.Allocated(AWidth, AHeight);
+    except
+      Gtk4HandleException;
+    end;
+    LChild := gtk_widget_get_first_child(AWidget);
+    while LChild <> nil do
+    begin
+      if gtk_widget_get_visible(LChild) <> 0 then
+      begin
+        LHandle := Gtk4HandleFromWidget(LChild);
+        gtk_widget_measure(LChild, GTK_ORIENTATION_HORIZONTAL, -1, @LMinimum, nil, nil, nil);
+        if LHandle <> nil then
+        begin
+          LAllocation.x := LHandle.FBounds.Left;
+          LAllocation.y := LHandle.FBounds.Top;
+          LAllocation.width := Max(0, LHandle.FBounds.Right - LHandle.FBounds.Left);
+          LAllocation.height := Max(0, LHandle.FBounds.Bottom - LHandle.FBounds.Top);
+        end
+        else
+        begin
+          LAllocation.x := 0;
+          LAllocation.y := 0;
+          LAllocation.width := AWidth;
+          LAllocation.height := AHeight;
+        end;
+        gtk_widget_size_allocate(LChild, @LAllocation, -1);
+      end;
+      LChild := gtk_widget_get_next_sibling(LChild);
+    end;
+  finally
+    Dec(Gtk4AllocateDepth);
+  end;
+end;
+
+procedure LCLWidgetSnapshot(AWidget: PGtkWidget; ASnapshot: PGtkSnapshot); cdecl;
+var
+  LChild: PGtkWidget;
+  LHandle: TGtk4Widget;
+begin
+  LHandle := PGtk4LCLWidget(AWidget)^.Handle;
+  if LHandle <> nil then
+    try
+      LHandle.Snapshot(ASnapshot);
+    except
+      Gtk4HandleException;
+    end;
+  LChild := gtk_widget_get_first_child(AWidget);
+  while LChild <> nil do
+  begin
+    gtk_widget_snapshot_child(AWidget, LChild, ASnapshot);
+    LChild := gtk_widget_get_next_sibling(LChild);
+  end;
+end;
+
+procedure LCLWidgetDispose(AObject: PGObject); cdecl;
+var
+  LChild: PGtkWidget;
+begin
+  LChild := gtk_widget_get_first_child(PGtkWidget(AObject));
+  while LChild <> nil do
+  begin
+    gtk_widget_unparent(LChild);
+    LChild := gtk_widget_get_first_child(PGtkWidget(AObject));
+  end;
+  PGObjectClass(FParentClass)^.dispose(AObject);
+end;
+
+procedure LCLWidgetClassInit(AClass: gpointer; AData: gpointer); cdecl;
+begin
+  FParentClass := PGtkWidgetClass(g_type_class_peek_parent(AClass));
+  PGObjectClass(AClass)^.dispose := @LCLWidgetDispose;
+  PGtkWidgetClass(AClass)^.measure := @LCLWidgetMeasure;
+  PGtkWidgetClass(AClass)^.size_allocate := @LCLWidgetSizeAllocate;
+  PGtkWidgetClass(AClass)^.snapshot := @LCLWidgetSnapshot;
+end;
+
+function Gtk4LCLWidgetGetType: GType;
+var
+  LInfo: GTypeInfo;
+begin
+  if FLCLWidgetType = 0 then
+  begin
+    FillChar(LInfo, SizeOf(LInfo), 0);
+    LInfo.class_size := SizeOf(GtkWidgetClass);
+    LInfo.class_init := @LCLWidgetClassInit;
+    LInfo.instance_size := SizeOf(TGtk4LCLWidget);
+    FLCLWidgetType := g_type_register_static(gtk_widget_get_type, 'LCLGtk4Widget', @LInfo, GTypeFlags(0));
+  end;
+  Result := FLCLWidgetType;
+end;
+
+procedure Gtk4AddEventHook(AHook: TGtk4EventHook);
+begin
+  SetLength(FEventHooks, Length(FEventHooks) + 1);
+  FEventHooks[High(FEventHooks)] := AHook;
+end;
+
+procedure Gtk4RemoveEventHook(AHook: TGtk4EventHook);
+var
+  I: Integer;
+  J: Integer;
+begin
+  for I := High(FEventHooks) downto 0 do
+    if (TMethod(FEventHooks[I]).Code = TMethod(AHook).Code) and (TMethod(FEventHooks[I]).Data = TMethod(AHook).Data) then
+    begin
+      for J := I to High(FEventHooks) - 1 do
+        FEventHooks[J] := FEventHooks[J + 1];
+      SetLength(FEventHooks, Length(FEventHooks) - 1);
+    end;
+end;
+
+function Gtk4KeyState(AKey: Integer): SmallInt;
+var
+  LDown: Boolean;
+begin
+  case AKey of
+    VK_SHIFT, VK_LSHIFT, VK_RSHIFT: LDown := Gtk4Modifiers and Cardinal(GDK_SHIFT_MASK) <> 0;
+    VK_CONTROL, VK_LCONTROL, VK_RCONTROL: LDown := Gtk4Modifiers and Cardinal(GDK_CONTROL_MASK) <> 0;
+    VK_MENU, VK_LMENU, VK_RMENU: LDown := Gtk4Modifiers and Cardinal(GDK_ALT_MASK) <> 0;
+    VK_LBUTTON: LDown := Gtk4Modifiers and Cardinal(GDK_BUTTON1_MASK) <> 0;
+    VK_MBUTTON: LDown := Gtk4Modifiers and Cardinal(GDK_BUTTON2_MASK) <> 0;
+    VK_RBUTTON: LDown := Gtk4Modifiers and Cardinal(GDK_BUTTON3_MASK) <> 0;
+    VK_CAPITAL: Exit(SmallInt(Ord(Gtk4Modifiers and Cardinal(GDK_LOCK_MASK) <> 0)));
+  else
+    LDown := (AKey >= 0) and (AKey <= 255) and FKeyStates[AKey];
+  end;
+  if LDown then
+    Result := SmallInt($8000)
+  else
+    Result := 0;
+end;
+
+function Gtk4CursorPos: TPoint;
+begin
+  if Gtk4PointerWindow <> nil then
+  begin
+    Result.X := Gtk4PointerWindow.FPosition.X + Gtk4PointerPos.X;
+    Result.Y := Gtk4PointerWindow.FPosition.Y + Gtk4PointerPos.Y;
+  end
+  else
+    Result := Point(-32000, -32000);
+end;
+
+function PickHandle(AWindow: TGtk4Window; const APoint: TPoint): TGtk4Widget;
+var
+  LWidget: PGtkWidget;
+begin
+  Result := nil;
+  if (APoint.X < 0) or (APoint.Y < 0) or (APoint.X >= gtk_widget_get_width(AWindow.FWidget)) or
+    (APoint.Y >= gtk_widget_get_height(AWindow.FWidget)) then
+    Exit;
+  LWidget := gtk_widget_pick(AWindow.FWidget, APoint.X + 0.5, APoint.Y + 0.5, GTK_PICK_DEFAULT);
+  while (LWidget <> nil) and (Result = nil) do
+  begin
+    Result := Gtk4HandleFromWidget(LWidget);
+    LWidget := gtk_widget_get_parent(LWidget);
+  end;
+end;
+
+function Gtk4WidgetAtScreenPos(const APoint: TPoint): TGtk4Widget;
+var
+  I: Integer;
+  LWindow: TGtk4Window;
+begin
+  Result := nil;
+  if Gtk4PointerWindow <> nil then
+  begin
+    Result := PickHandle(Gtk4PointerWindow, Point(APoint.X - Gtk4PointerWindow.FPosition.X,
+      APoint.Y - Gtk4PointerWindow.FPosition.Y));
+    if Result <> nil then
+      Exit;
+  end;
+  if (FHandles = nil) or (Gtk4PointerWindow = nil) then
+    Exit;
+  for I := FHandles.Count - 1 downto 0 do
+    if TObject(FHandles[I]) is TGtk4Window then
+    begin
+      LWindow := TGtk4Window(FHandles[I]);
+      if (LWindow <> Gtk4PointerWindow) and LWindow.Visible and (Gtk4Capture <> nil) then
+      begin
+        Result := PickHandle(LWindow, Point(APoint.X - LWindow.FPosition.X, APoint.Y - LWindow.FPosition.Y));
+        if Result <> nil then
+          Exit;
+      end;
+    end;
+end;
+
+function Gtk4SetFocus(AWidget: TGtk4Widget): TGtk4Widget;
+var
+  LMessage: TLMSetFocus;
+  LOld: TGtk4Widget;
+  LWindow: TGtk4Window;
+begin
+  Result := Gtk4Focus;
+  if AWidget <> nil then
+  begin
+    LWindow := AWidget.TopLevel;
+    if LWindow = nil then
+      Exit;
+    LWindow.FFocus := AWidget;
+    if LWindow <> Gtk4ActiveWindow then
+      Exit;
+  end;
+  if Gtk4Focus = AWidget then
+    Exit;
+  LOld := Gtk4Focus;
+  Gtk4Focus := AWidget;
+  if LOld <> nil then
+  begin
+    FillChar(LMessage, SizeOf(LMessage), 0);
+    LMessage.Msg := LM_KILLFOCUS;
+    LMessage.FocusedWnd := HWND(AWidget);
+    LOld.DeliverMessage(LMessage);
+  end;
+  if (AWidget <> nil) and (Gtk4Focus = AWidget) and Gtk4IsHandle(PtrUInt(AWidget)) then
+  begin
+    if FIMContext <> nil then
+      gtk_im_context_reset(FIMContext);
+    FillChar(LMessage, SizeOf(LMessage), 0);
+    LMessage.Msg := LM_SETFOCUS;
+    if Gtk4IsHandle(PtrUInt(LOld)) then
+      LMessage.FocusedWnd := HWND(LOld);
+    AWidget.DeliverMessage(LMessage);
+  end;
+end;
+
+function Gtk4SetCapture(AWidget: TGtk4Widget): TGtk4Widget;
+begin
+  Result := Gtk4Capture;
+  if Result = AWidget then
+    Exit;
+  Gtk4Capture := AWidget;
+  if Result <> nil then
+    LCLSendCaptureChangedMsg(Result.FLCLObject);
+end;
+
+procedure IMCommit(AContext: PGtkIMContext; AText: PAnsiChar; AData: gpointer); cdecl;
+begin
+  FIMText := FIMText + AText;
+end;
+
+function IMContext: PGtkIMContext;
+begin
+  if FIMContext = nil then
+  begin
+    FIMContext := gtk_im_context_simple_new;
+    Gtk4Connect(FIMContext, 'commit', @IMCommit, nil);
+  end;
+  Result := FIMContext;
+end;
+
+function SendKeyMessage(ATarget: TGtk4Widget; AMsg: Cardinal; var ACharCode: Word; AKeyData: PtrInt): Boolean;
+var
+  LMessage: TLMKey;
+begin
+  FillChar(LMessage, SizeOf(LMessage), 0);
+  LMessage.Msg := AMsg;
+  LMessage.CharCode := ACharCode;
+  LMessage.KeyData := AKeyData;
+  NotifyApplicationUserInput(ATarget.FLCLObject, PLMessage(@LMessage)^);
+  Result := True;
+  if not Gtk4IsHandle(PtrUInt(ATarget)) then
+    Exit;
+  Result := (ATarget.DeliverMessage(LMessage) <> 0) or (LMessage.CharCode = 0) or (LMessage.CharCode = VK_UNKNOWN);
+  ACharCode := LMessage.CharCode;
+  if not Gtk4IsHandle(PtrUInt(ATarget)) then
+    Result := True;
+end;
+
+procedure SendText(ATarget: TGtk4Widget; const AText: string; AKeyData: PtrInt; ASysKey: Boolean);
+const
+  CNChar: array[Boolean] of Cardinal = (CN_CHAR, CN_SYSCHAR);
+  LMChar: array[Boolean] of Cardinal = (LM_CHAR, LM_SYSCHAR);
+var
+  LChar: TUTF8Char;
+  LCharCode: Word;
+  LLength: Integer;
+  LPos: Integer;
+begin
+  LPos := 1;
+  while (LPos <= Length(AText)) and Gtk4IsHandle(PtrUInt(ATarget)) do
+  begin
+    LLength := UTF8CodepointSize(@AText[LPos]);
+    LChar := Copy(AText, LPos, LLength);
+    Inc(LPos, LLength);
+    if (LChar >= ' ') and (LChar <> #127) then
+    begin
+      if ATarget.FLCLObject.IntfUTF8KeyPress(LChar, 1, ASysKey) then
+        Continue;
+      if not Gtk4IsHandle(PtrUInt(ATarget)) then
+        Exit;
+    end;
+    if Length(LChar) <> 1 then
+      Continue;
+    LCharCode := Ord(LChar[1]);
+    if SendKeyMessage(ATarget, CNChar[ASysKey], LCharCode, AKeyData) then
+      Continue;
+    SendKeyMessage(ATarget, LMChar[ASysKey], LCharCode, AKeyData);
+  end;
+end;
+
+function HandleKey(AWindow: TGtk4Window; AEvent: PGdkEvent; APress: Boolean): Boolean;
+const
+  CNKeyDown: array[Boolean] of Cardinal = (CN_KEYDOWN, CN_SYSKEYDOWN);
+  CNKeyUp: array[Boolean] of Cardinal = (CN_KEYUP, CN_SYSKEYUP);
+  LMKeyDown: array[Boolean] of Cardinal = (LM_KEYDOWN, LM_SYSKEYDOWN);
+  LMKeyUp: array[Boolean] of Cardinal = (LM_KEYUP, LM_SYSKEYUP);
+var
+  LBit: Cardinal;
+  LCharCode: Word;
+  LHandled: Boolean;
+  LKeyCode: Cardinal;
+  LKeyData: PtrInt;
+  LKeyVal: Cardinal;
+  LSysKey: Boolean;
+  LTarget: TGtk4Widget;
+  LText: string;
+  LVK: Word;
+begin
+  LKeyVal := gdk_key_event_get_keyval(AEvent);
+  LKeyCode := gdk_key_event_get_keycode(AEvent);
+  LVK := Gtk4KeyValToVK(LKeyVal, LKeyCode);
+  Gtk4Modifiers := (Gtk4Modifiers and $1F00) or (Cardinal(gdk_event_get_modifier_state(AEvent)) and not Cardinal($1F00));
+  case LVK of
+    VK_SHIFT: LBit := Cardinal(GDK_SHIFT_MASK);
+    VK_CONTROL: LBit := Cardinal(GDK_CONTROL_MASK);
+    VK_MENU: LBit := Cardinal(GDK_ALT_MASK);
+  else
+    LBit := 0;
+  end;
+  if APress then
+    Gtk4Modifiers := Gtk4Modifiers or LBit
+  else
+    Gtk4Modifiers := Gtk4Modifiers and not LBit;
+  if LVK <= 255 then
+    FKeyStates[LVK] := APress;
+  if (Gtk4Focus <> nil) and (Gtk4Focus.TopLevel = AWindow) then
+    LTarget := Gtk4Focus
+  else
+    LTarget := AWindow;
+  Result := True;
+  LSysKey := (Gtk4Modifiers and Cardinal(GDK_ALT_MASK) <> 0) and (Gtk4Modifiers and Cardinal(GDK_CONTROL_MASK) = 0);
+  LKeyData := 1 or PtrInt((LKeyCode and $FF) shl 16);
+  if LSysKey then
+    LKeyData := LKeyData or $20000000;
+  if not APress then
+  begin
+    gtk_im_context_filter_keypress(IMContext, AEvent);
+    LKeyData := LKeyData or PtrInt($C0000000);
+    if LVK = VK_UNKNOWN then
+      Exit;
+    LCharCode := LVK;
+    if not SendKeyMessage(LTarget, CNKeyUp[LSysKey], LCharCode, LKeyData) then
+      SendKeyMessage(LTarget, LMKeyUp[LSysKey], LCharCode, LKeyData);
+    Exit;
+  end;
+  if LVK <> VK_UNKNOWN then
+  begin
+    LCharCode := LVK;
+    LHandled := SendKeyMessage(LTarget, CNKeyDown[LSysKey], LCharCode, LKeyData);
+    if not LHandled then
+      LHandled := SendKeyMessage(LTarget, LMKeyDown[LSysKey], LCharCode, LKeyData);
+    if LHandled then
+    begin
+      gtk_im_context_reset(IMContext);
+      Exit;
+    end;
+  end;
+  if not Gtk4IsHandle(PtrUInt(LTarget)) then
+    Exit;
+  FIMText := '';
+  gtk_im_context_filter_keypress(IMContext, AEvent);
+  LText := FIMText;
+  FIMText := '';
+  if LText = '' then
+    case LVK of
+      VK_RETURN: LText := #13;
+      VK_BACK: LText := #8;
+      VK_TAB: LText := #9;
+      VK_ESCAPE: LText := #27;
+      VK_A..VK_Z:
+        if (Gtk4Modifiers and Cardinal(GDK_CONTROL_MASK) <> 0) and (Gtk4Modifiers and Cardinal(GDK_ALT_MASK) = 0) then
+          LText := Chr(LVK - VK_A + 1);
+    end;
+  if LText <> '' then
+    SendText(LTarget, LText, LKeyData, LSysKey);
+end;
+
+function EventPosition(AWindow: TGtk4Window; AEvent: PGdkEvent; out APoint: TPoint): Boolean;
+var
+  LNativeX: Double;
+  LNativeY: Double;
+  LX: Double;
+  LY: Double;
+begin
+  Result := gdk_event_get_position(AEvent, @LX, @LY) <> 0;
+  if not Result then
+    Exit;
+  gtk_native_get_surface_transform(PGtkNative(AWindow.FWindow), @LNativeX, @LNativeY);
+  LX := LX - LNativeX;
+  LY := LY - LNativeY;
+  gtk_widget_translate_coordinates(PGtkWidget(AWindow.FWindow), AWindow.FWidget, LX, LY, @LX, @LY);
+  APoint := Point(Floor(LX), Floor(LY));
+end;
+
+function LocalPoint(ATarget: TGtk4Widget; AWindow: TGtk4Window; const APoint: TPoint): TPoint;
+var
+  LOffset: TPoint;
+  LTargetWindow: TGtk4Window;
+begin
+  LOffset := ATarget.OffsetInTopLevel;
+  Result := Point(APoint.X - LOffset.X, APoint.Y - LOffset.Y);
+  LTargetWindow := ATarget.TopLevel;
+  if (LTargetWindow <> nil) and (LTargetWindow <> AWindow) then
+  begin
+    Inc(Result.X, AWindow.FPosition.X - LTargetWindow.FPosition.X);
+    Inc(Result.Y, AWindow.FPosition.Y - LTargetWindow.FPosition.Y);
+  end;
+end;
+
+function ButtonMask(AButton: Cardinal): Cardinal;
+begin
+  case AButton of
+    1: Result := Cardinal(GDK_BUTTON1_MASK);
+    2: Result := Cardinal(GDK_BUTTON2_MASK);
+    3: Result := Cardinal(GDK_BUTTON3_MASK);
+  else
+    Result := 0;
+  end;
+end;
+
+function HandleMouse(AWindow: TGtk4Window; AEvent: PGdkEvent; AType: GdkEventType): Boolean;
+const
+  DownMessages: array[1..3, 1..4] of Cardinal = (
+    (LM_LBUTTONDOWN, LM_LBUTTONDBLCLK, LM_LBUTTONTRIPLECLK, LM_LBUTTONQUADCLK),
+    (LM_MBUTTONDOWN, LM_MBUTTONDBLCLK, LM_MBUTTONTRIPLECLK, LM_MBUTTONQUADCLK),
+    (LM_RBUTTONDOWN, LM_RBUTTONDBLCLK, LM_RBUTTONTRIPLECLK, LM_RBUTTONQUADCLK));
+var
+  LButton: Cardinal;
+  LDeltaX: Double;
+  LDeltaY: Double;
+  LLocal: TPoint;
+  LMouse: TLMMouse;
+  LPicked: TGtk4Widget;
+  LPoint: TPoint;
+  LState: Cardinal;
+  LTarget: TGtk4Widget;
+  LTime: Cardinal;
+  LWheel: TLMMouseEvent;
+begin
+  Result := False;
+  if not EventPosition(AWindow, AEvent, LPoint) then
+  begin
+    if (AType <> GDK_SCROLL) or (Gtk4PointerWindow <> AWindow) then
+      Exit;
+    LPoint := Gtk4PointerPos;
+  end;
+  LState := Cardinal(gdk_event_get_modifier_state(AEvent));
+  LPicked := PickHandle(AWindow, LPoint);
+  LTarget := Gtk4Capture;
+  if LTarget = nil then
+    LTarget := Gtk4MouseDown;
+  if LTarget = nil then
+    LTarget := LPicked;
+  if LTarget = nil then
+    Exit;
+  Result := True;
+  Gtk4PointerWindow := AWindow;
+  Gtk4PointerPos := LPoint;
+  LLocal := LocalPoint(LTarget, AWindow, LPoint);
+  FillChar(LMouse, SizeOf(LMouse), 0);
+  LMouse.XPos := SmallInt(EnsureRange(LLocal.X, -32768, 32767));
+  LMouse.YPos := SmallInt(EnsureRange(LLocal.Y, -32768, 32767));
+  case AType of
+    GDK_MOTION_NOTIFY:
+      begin
+        Gtk4Modifiers := LState;
+        LMouse.Msg := LM_MOUSEMOVE;
+      end;
+    GDK_BUTTON_PRESS:
+      begin
+        LButton := gdk_button_event_get_button(AEvent);
+        LState := LState or ButtonMask(LButton);
+        Gtk4Modifiers := LState;
+        LTime := gdk_event_get_time(AEvent);
+        if (FClickTarget = LTarget) and (FClickButton = LButton) and (FClickCount < 4) and
+          (LTime - FClickTime <= Cardinal(Gtk4SettingInt('gtk-double-click-time', 400))) and
+          (Abs(FClickPos.X - LPoint.X) <= 5) and (Abs(FClickPos.Y - LPoint.Y) <= 5) then
+          Inc(FClickCount)
+        else
+          FClickCount := 1;
+        FClickTarget := LTarget;
+        FClickButton := LButton;
+        FClickTime := LTime;
+        FClickPos := LPoint;
+        if Gtk4MouseDown = nil then
+          Gtk4MouseDown := LTarget;
+        if AWindow <> Gtk4ActiveWindow then
+          gtk_window_present(AWindow.FWindow);
+        if (LButton = 1) and (Gtk4Focus <> LTarget) and LTarget.FLCLObject.TabStop and LTarget.FLCLObject.CanFocus and
+          not (csDesigning in LTarget.FLCLObject.ComponentState) then
+        begin
+          Gtk4SetFocus(LTarget);
+          if not Gtk4IsHandle(PtrUInt(LTarget)) then
+            Exit;
+        end;
+        case LButton of
+          1..3: LMouse.Msg := DownMessages[LButton, FClickCount];
+          8, 9: LMouse.Msg := LM_XBUTTONDOWN;
+        else
+          Exit;
+        end;
+      end;
+    GDK_BUTTON_RELEASE:
+      begin
+        LButton := gdk_button_event_get_button(AEvent);
+        LState := LState and not ButtonMask(LButton);
+        Gtk4Modifiers := LState;
+        if LState and $1F00 = 0 then
+          Gtk4MouseDown := nil;
+        case LButton of
+          1: LMouse.Msg := LM_LBUTTONUP;
+          2: LMouse.Msg := LM_MBUTTONUP;
+          3: LMouse.Msg := LM_RBUTTONUP;
+          8, 9: LMouse.Msg := LM_XBUTTONUP;
+        else
+          Exit;
+        end;
+      end;
+    GDK_SCROLL:
+      begin
+        Gtk4Modifiers := LState;
+        FillChar(LWheel, SizeOf(LWheel), 0);
+        LWheel.Msg := LM_MOUSEWHEEL;
+        LWheel.X := LMouse.XPos;
+        LWheel.Y := LMouse.YPos;
+        LWheel.State := Gtk4ModifiersToShiftState(LState);
+        case gdk_scroll_event_get_direction(AEvent) of
+          GDK_SCROLL_UP: LWheel.WheelDelta := 120;
+          GDK_SCROLL_DOWN: LWheel.WheelDelta := -120;
+          GDK_SCROLL_LEFT:
+            begin
+              LWheel.Msg := LM_MOUSEHWHEEL;
+              LWheel.WheelDelta := -120;
+            end;
+          GDK_SCROLL_RIGHT:
+            begin
+              LWheel.Msg := LM_MOUSEHWHEEL;
+              LWheel.WheelDelta := 120;
+            end;
+        else
+          gdk_scroll_event_get_deltas(AEvent, @LDeltaX, @LDeltaY);
+          if Abs(LDeltaX) > Abs(LDeltaY) then
+          begin
+            LWheel.Msg := LM_MOUSEHWHEEL;
+            LWheel.WheelDelta := SmallInt(EnsureRange(Round(LDeltaX * 120), -32768, 32767));
+          end
+          else
+          begin
+            FScrollRest := FScrollRest - LDeltaY * 120;
+            LWheel.WheelDelta := SmallInt(EnsureRange(Trunc(FScrollRest), -32768, 32767));
+            FScrollRest := FScrollRest - LWheel.WheelDelta;
+          end;
+        end;
+        if LWheel.WheelDelta = 0 then
+          Exit;
+        NotifyApplicationUserInput(LTarget.FLCLObject, PLMessage(@LWheel)^);
+        while Gtk4IsHandle(PtrUInt(LTarget)) do
+        begin
+          LWheel.Result := 0;
+          if (LTarget.DeliverMessage(LWheel) <> 0) or not Gtk4IsHandle(PtrUInt(LTarget)) or
+            (LTarget is TGtk4Window) or (LTarget.FParent = nil) then
+            Break;
+          LWheel.X := SmallInt(EnsureRange(LWheel.X + LTarget.FBounds.Left, -32768, 32767));
+          LWheel.Y := SmallInt(EnsureRange(LWheel.Y + LTarget.FBounds.Top, -32768, 32767));
+          LTarget := LTarget.FParent;
+        end;
+        Exit;
+      end;
+  else
+    Exit;
+  end;
+  LMouse.Keys := Gtk4ModifiersToKeys(LState);
+  NotifyApplicationUserInput(LTarget.FLCLObject, PLMessage(@LMouse)^);
+  if Gtk4IsHandle(PtrUInt(LTarget)) then
+    LTarget.DeliverMessage(LMouse);
+end;
+
+function Gtk4ProcessEvent(AWindow: TGtk4Window; AEvent: PGdkEvent): Boolean;
+var
+  I: Integer;
+  LType: GdkEventType;
+begin
+  Result := False;
+  for I := High(FEventHooks) downto 0 do
+    if FEventHooks[I](AWindow, AEvent) then
+      Exit(True);
+  if not Gtk4IsHandle(PtrUInt(AWindow)) then
+    Exit;
+  LType := gdk_event_get_event_type(AEvent);
+  case LType of
+    GDK_MOTION_NOTIFY, GDK_BUTTON_PRESS, GDK_BUTTON_RELEASE, GDK_SCROLL:
+      Result := HandleMouse(AWindow, AEvent, LType);
+    GDK_KEY_PRESS:
+      Result := HandleKey(AWindow, AEvent, True);
+    GDK_KEY_RELEASE:
+      Result := HandleKey(AWindow, AEvent, False);
+  else
+    Result := False;
+  end;
+end;
+
+function WindowEvent(AController: PGtkEventController; AEvent: PGdkEvent; AData: gpointer): gboolean; cdecl;
+begin
+  Result := 0;
+  try
+    if Gtk4ProcessEvent(TGtk4Window(AData), AEvent) then
+      Result := 1;
+  except
+    Gtk4HandleException;
+  end;
+end;
+
+procedure WindowPointerLeave(AController: PGtkEventController; AData: gpointer); cdecl;
+begin
+  try
+    if (Gtk4PointerWindow = TGtk4Window(AData)) and (Gtk4MouseDown = nil) and (Gtk4Capture = nil) then
+    begin
+      Gtk4PointerWindow := nil;
+      Application.DoBeforeMouseMessage(nil);
+    end;
+  except
+    Gtk4HandleException;
+  end;
+end;
+
+function WindowCloseRequest(AWindow: PGtkWindow; AData: gpointer): gboolean; cdecl;
+begin
+  Result := 1;
+  try
+    if Gtk4IsHandle(PtrUInt(AData)) then
+      LCLSendCloseQueryMsg(TGtk4Window(AData).FLCLObject);
+  except
+    Gtk4HandleException;
+  end;
+end;
+
+procedure WindowActiveNotify(AObject: PGObject; ASpec: PGParamSpec; AData: gpointer); cdecl;
+begin
+  try
+    if Gtk4IsHandle(PtrUInt(AData)) then
+      TGtk4Window(AData).ActiveChanged;
+  except
+    Gtk4HandleException;
+  end;
+end;
+
+constructor TGtk4Widget.Create(ALCLObject: TWinControl; const AParams: TCreateParams);
+begin
+  inherited Create;
+  if FHandles = nil then
+    FHandles := TFPList.Create;
+  FHandles.Add(Self);
+  FLCLObject := ALCLObject;
+  FBounds := Types.Bounds(AParams.X, AParams.Y, Max(0, AParams.Width), Max(0, AParams.Height));
+  FNeedsPaint := True;
+  CreateWidget;
+  if (AParams.WndParent <> 0) and Gtk4IsHandle(AParams.WndParent) and not (Self is TGtk4Window) then
+  begin
+    FParent := TGtk4Widget(AParams.WndParent);
+    gtk_widget_set_visible(FWidget, 0);
+    gtk_widget_set_parent(FWidget, FParent.FWidget);
+  end;
+end;
+
+destructor TGtk4Widget.Destroy;
+var
+  I: Integer;
+begin
+  FHandles.Remove(Self);
+  for I := 0 to FHandles.Count - 1 do
+    if TGtk4Widget(FHandles[I]).FParent = Self then
+      TGtk4Widget(FHandles[I]).FParent := nil;
+  if Gtk4Focus = Self then
+    Gtk4Focus := nil;
+  if Gtk4Capture = Self then
+    Gtk4Capture := nil;
+  if Gtk4MouseDown = Self then
+    Gtk4MouseDown := nil;
+  if FClickTarget = Self then
+    FClickTarget := nil;
+  if (FParent <> nil) and (FParent.TopLevel <> nil) and (FParent.TopLevel.FFocus = Self) then
+    FParent.TopLevel.FFocus := nil;
+  DropPaintNode;
+  if FWidget <> nil then
+  begin
+    PGtk4LCLWidget(FWidget)^.Handle := nil;
+    if not (Self is TGtk4Window) and (gtk_widget_get_parent(FWidget) <> nil) then
+      gtk_widget_unparent(FWidget);
+    g_object_unref(FWidget);
+    FWidget := nil;
+  end;
+  inherited Destroy;
+end;
+
+procedure TGtk4Widget.CreateWidget;
+begin
+  FWidget := PGtkWidget(g_object_new(Gtk4LCLWidgetGetType, nil));
+  g_object_ref_sink(FWidget);
+  PGtk4LCLWidget(FWidget)^.Handle := Self;
+  gtk_widget_set_overflow(FWidget, GTK_OVERFLOW_HIDDEN);
+  gtk_widget_set_focusable(FWidget, 1);
+end;
+
+procedure TGtk4Widget.DropPaintNode;
+begin
+  if FPaintNode <> nil then
+  begin
+    gsk_render_node_unref(FPaintNode);
+    FPaintNode := nil;
+  end;
+end;
+
+procedure TGtk4Widget.Allocated(AWidth, AHeight: Integer);
+begin
+end;
+
+procedure TGtk4Widget.Measure(AOrientation: GtkOrientation; out AMinimum, ANatural: Integer);
+begin
+  AMinimum := 0;
+  if AOrientation = GTK_ORIENTATION_HORIZONTAL then
+    ANatural := Max(0, FBounds.Right - FBounds.Left)
+  else
+    ANatural := Max(0, FBounds.Bottom - FBounds.Top);
+end;
+
+function TGtk4Widget.ClientSize: TSize;
+begin
+  Result.cx := Max(0, FBounds.Right - FBounds.Left);
+  Result.cy := Max(0, FBounds.Bottom - FBounds.Top);
+end;
+
+function TGtk4Widget.DeliverMessage(var AMessage): LRESULT;
+begin
+  Result := LCLMessageGlue.DeliverMessage(FLCLObject, AMessage);
+end;
+
+procedure TGtk4Widget.Invalidate;
+begin
+  FNeedsPaint := True;
+  if FWidget <> nil then
+    gtk_widget_queue_draw(FWidget);
+end;
+
+function TGtk4Widget.OffsetInTopLevel: TPoint;
+var
+  LWidget: TGtk4Widget;
+begin
+  Result := Point(0, 0);
+  LWidget := Self;
+  while (LWidget <> nil) and not (LWidget is TGtk4Window) do
+  begin
+    Inc(Result.X, LWidget.FBounds.Left);
+    Inc(Result.Y, LWidget.FBounds.Top);
+    LWidget := LWidget.FParent;
+  end;
+end;
+
+function TGtk4Widget.ScreenOrigin: TPoint;
+var
+  LWindow: TGtk4Window;
+begin
+  Result := OffsetInTopLevel;
+  LWindow := TopLevel;
+  if LWindow <> nil then
+  begin
+    Inc(Result.X, LWindow.FPosition.X);
+    Inc(Result.Y, LWindow.FPosition.Y);
+  end;
+end;
+
+procedure TGtk4Widget.Paint(ACairo: Pcairo_t; AWidth, AHeight: Integer);
+var
+  LBrush: HBRUSH;
+  LContext: TGtk4DeviceContext;
+  LErase: TLMEraseBkgnd;
+  LPaint: TLMPaint;
+  LStruct: TPaintStruct;
+begin
+  LContext := TGtk4DeviceContext.Create(ACairo, FWidget, AWidth, AHeight);
+  try
+    LContext.Owner := Self;
+    FillChar(LErase, SizeOf(LErase), 0);
+    LErase.Msg := LM_ERASEBKGND;
+    LErase.DC := HDC(LContext);
+    if DeliverMessage(LErase) = 0 then
+    begin
+      LBrush := FLCLObject.Brush.Reference.Handle;
+      if Gtk4IsGdiObject(LBrush) and (TObject(LBrush) is TGtk4Brush) then
+        LContext.FillRect(Rect(0, 0, AWidth, AHeight), TGtk4Brush(LBrush));
+    end;
+    FillChar(LStruct, SizeOf(LStruct), 0);
+    LStruct.hdc := HDC(LContext);
+    LStruct.rcPaint := Rect(0, 0, AWidth, AHeight);
+    FillChar(LPaint, SizeOf(LPaint), 0);
+    LPaint.Msg := LM_PAINT;
+    LPaint.DC := HDC(LContext);
+    LPaint.PaintStruct := @LStruct;
+    DeliverMessage(LPaint);
+  finally
+    LContext.Free;
+  end;
+end;
+
+procedure TGtk4Widget.Snapshot(ASnapshot: PGtkSnapshot);
+var
+  LCairo: Pcairo_t;
+  LHeight: Integer;
+  LRect: graphene_rect_t;
+  LSnapshot: PGtkSnapshot;
+  LWidth: Integer;
+begin
+  LWidth := gtk_widget_get_width(FWidget);
+  LHeight := gtk_widget_get_height(FWidget);
+  if (LWidth <= 0) or (LHeight <= 0) then
+    Exit;
+  if FNeedsPaint or (FPaintNode = nil) or (FPaintSize.cx <> LWidth) or (FPaintSize.cy <> LHeight) then
+  begin
+    DropPaintNode;
+    FNeedsPaint := False;
+    FPaintSize.cx := LWidth;
+    FPaintSize.cy := LHeight;
+    LRect.origin.x := 0;
+    LRect.origin.y := 0;
+    LRect.size.width := LWidth;
+    LRect.size.height := LHeight;
+    LSnapshot := gtk_snapshot_new;
+    LCairo := gtk_snapshot_append_cairo(LSnapshot, @LRect);
+    try
+      Paint(LCairo, LWidth, LHeight);
+    finally
+      cairo_destroy(LCairo);
+      FPaintNode := gtk_snapshot_free_to_node(LSnapshot);
+    end;
+  end;
+  if FPaintNode <> nil then
+    gtk_snapshot_append_node(ASnapshot, FPaintNode);
+end;
+
+procedure TGtk4Widget.SetBounds(const ARect: TRect);
+var
+  LMoved: Boolean;
+  LResized: Boolean;
+begin
+  if (ARect.Left = FBounds.Left) and (ARect.Top = FBounds.Top) and (ARect.Right = FBounds.Right) and
+    (ARect.Bottom = FBounds.Bottom) then
+    Exit;
+  LResized := (ARect.Right - ARect.Left <> FBounds.Right - FBounds.Left) or
+    (ARect.Bottom - ARect.Top <> FBounds.Bottom - FBounds.Top);
+  LMoved := (ARect.Left <> FBounds.Left) or (ARect.Top <> FBounds.Top);
+  FBounds := ARect;
+  if (Gtk4AllocateDepth = 0) and (FParent <> nil) and (FParent.FWidget <> nil) then
+    gtk_widget_queue_allocate(FParent.FWidget);
+  if LResized then
+    Invalidate;
+  if LMoved then
+    LCLSendMoveMsg(FLCLObject, FBounds.Left, FBounds.Top, Move_SourceIsInterface);
+  if LResized and Gtk4IsHandle(PtrUInt(Self)) then
+    LCLSendSizeMsg(FLCLObject, FBounds.Right - FBounds.Left, FBounds.Bottom - FBounds.Top, SIZE_RESTORED);
+end;
+
+procedure TGtk4Widget.SetChildOrder(AChild: TGtk4Widget; AOnTop: Boolean);
+begin
+  if AOnTop then
+    gtk_widget_insert_before(AChild.FWidget, FWidget, nil)
+  else
+    gtk_widget_insert_after(AChild.FWidget, FWidget, nil);
+  gtk_widget_queue_draw(FWidget);
+end;
+
+procedure TGtk4Widget.SetParent(AParent: TGtk4Widget);
+begin
+  if (AParent = FParent) or (Self is TGtk4Window) then
+    Exit;
+  if gtk_widget_get_parent(FWidget) <> nil then
+    gtk_widget_unparent(FWidget);
+  FParent := AParent;
+  if FParent <> nil then
+    gtk_widget_set_parent(FWidget, FParent.FWidget);
+end;
+
+procedure TGtk4Widget.SetCursor(ACursor: PGdkCursor);
+begin
+  gtk_widget_set_cursor(FWidget, ACursor);
+end;
+
+procedure TGtk4Widget.SetEnabled(AValue: Boolean);
+begin
+  gtk_widget_set_sensitive(FWidget, Ord(AValue));
+end;
+
+procedure TGtk4Widget.SetVisible(AValue: Boolean);
+begin
+  gtk_widget_set_visible(FWidget, Ord(AValue));
+  if (FParent <> nil) and (Gtk4AllocateDepth = 0) then
+    gtk_widget_queue_allocate(FParent.FWidget);
+end;
+
+function TGtk4Widget.TopLevel: TGtk4Window;
+var
+  LWidget: TGtk4Widget;
+begin
+  LWidget := Self;
+  while (LWidget <> nil) and not (LWidget is TGtk4Window) do
+    LWidget := LWidget.FParent;
+  Result := TGtk4Window(LWidget);
+end;
+
+function TGtk4Widget.Visible: Boolean;
+begin
+  Result := gtk_widget_get_visible(FWidget) <> 0;
+end;
+
+constructor TGtk4Window.Create(ALCLObject: TWinControl; const AParams: TCreateParams);
+var
+  LController: PGtkEventController;
+begin
+  inherited Create(ALCLObject, AParams);
+  FPosition := Point(AParams.X, AParams.Y);
+  FWindow := PGtkWindow(gtk_window_new);
+  g_object_ref(FWindow);
+  gtk_window_set_child(FWindow, FWidget);
+  gtk_window_set_default_size(FWindow, Max(1, AParams.Width), Max(1, AParams.Height));
+  if AParams.Caption <> nil then
+    gtk_window_set_title(FWindow, AParams.Caption);
+  LController := gtk_event_controller_legacy_new;
+  gtk_event_controller_set_propagation_phase(LController, GTK_PHASE_CAPTURE);
+  Gtk4Connect(LController, 'event', @WindowEvent, Self);
+  gtk_widget_add_controller(PGtkWidget(FWindow), LController);
+  LController := gtk_event_controller_motion_new;
+  Gtk4Connect(LController, 'leave', @WindowPointerLeave, Self);
+  gtk_widget_add_controller(PGtkWidget(FWindow), LController);
+  Gtk4Connect(FWindow, 'close-request', @WindowCloseRequest, Self);
+  Gtk4Connect(FWindow, 'notify::is-active', @WindowActiveNotify, Self);
+end;
+
+destructor TGtk4Window.Destroy;
+var
+  LWindow: PGtkWindow;
+begin
+  if Gtk4ActiveWindow = Self then
+    Gtk4ActiveWindow := nil;
+  if Gtk4PointerWindow = Self then
+    Gtk4PointerWindow := nil;
+  LWindow := FWindow;
+  FWindow := nil;
+  if LWindow <> nil then
+  begin
+    g_signal_handlers_disconnect_matched(LWindow, G_SIGNAL_MATCH_DATA, 0, 0, nil, nil, Self);
+    gtk_window_set_child(LWindow, nil);
+  end;
+  inherited Destroy;
+  if LWindow <> nil then
+  begin
+    gtk_window_destroy(LWindow);
+    g_object_unref(LWindow);
+  end;
+end;
+
+procedure TGtk4Window.ActiveChanged;
+var
+  LMessage: TLMSetFocus;
+  LOld: TGtk4Widget;
+begin
+  if gtk_window_is_active(FWindow) <> 0 then
+  begin
+    if Gtk4ActiveWindow = Self then
+      Exit;
+    Gtk4ActiveWindow := Self;
+    gtk_im_context_set_client_widget(IMContext, FWidget);
+    gtk_im_context_focus_in(IMContext);
+    LCLSendActivateMsg(FLCLObject, WA_ACTIVE, False);
+    if Gtk4IsHandle(PtrUInt(Self)) and (Gtk4ActiveWindow = Self) and
+      ((Gtk4Focus = nil) or (Gtk4Focus.TopLevel <> Self)) then
+    begin
+      if Gtk4IsHandle(PtrUInt(FFocus)) then
+        Gtk4SetFocus(FFocus)
+      else
+        Gtk4SetFocus(Self);
+    end;
+  end
+  else
+  begin
+    if Gtk4ActiveWindow <> Self then
+      Exit;
+    FillChar(FKeyStates, SizeOf(FKeyStates), 0);
+    Gtk4Modifiers := 0;
+    LOld := Gtk4Focus;
+    Gtk4Focus := nil;
+    Gtk4ActiveWindow := nil;
+    if Gtk4IsHandle(PtrUInt(LOld)) then
+    begin
+      FillChar(LMessage, SizeOf(LMessage), 0);
+      LMessage.Msg := LM_KILLFOCUS;
+      LOld.DeliverMessage(LMessage);
+    end;
+    if Gtk4IsHandle(PtrUInt(Self)) then
+      LCLSendActivateMsg(FLCLObject, WA_INACTIVE, False);
+  end;
+end;
+
+procedure TGtk4Window.Activate;
+begin
+  gtk_window_present(FWindow);
+end;
+
+procedure TGtk4Window.Allocated(AWidth, AHeight: Integer);
+var
+  LSizeType: Integer;
+begin
+  if (AWidth = FBounds.Right - FBounds.Left) and (AHeight = FBounds.Bottom - FBounds.Top) then
+    Exit;
+  FBounds.Right := FBounds.Left + AWidth;
+  FBounds.Bottom := FBounds.Top + AHeight;
+  if gtk_window_is_maximized(FWindow) <> 0 then
+    LSizeType := SIZE_MAXIMIZED
+  else
+    LSizeType := SIZE_RESTORED;
+  LCLSendSizeMsg(FLCLObject, AWidth, AHeight, LSizeType);
+end;
+
+procedure TGtk4Window.Measure(AOrientation: GtkOrientation; out AMinimum, ANatural: Integer);
+begin
+  inherited Measure(AOrientation, AMinimum, ANatural);
+  if AOrientation = GTK_ORIENTATION_HORIZONTAL then
+    AMinimum := FMinSize.cx
+  else
+    AMinimum := FMinSize.cy;
+  ANatural := Max(ANatural, AMinimum);
+end;
+
+procedure TGtk4Window.SetBounds(const ARect: TRect);
+var
+  LHeight: Integer;
+  LWidth: Integer;
+begin
+  FPosition := ARect.TopLeft;
+  LWidth := Max(1, ARect.Right - ARect.Left);
+  LHeight := Max(1, ARect.Bottom - ARect.Top);
+  if (LWidth = FBounds.Right - FBounds.Left) and (LHeight = FBounds.Bottom - FBounds.Top) then
+  begin
+    FBounds := ARect;
+    Exit;
+  end;
+  FBounds := ARect;
+  if Gtk4AllocateDepth = 0 then
+  begin
+    gtk_window_set_default_size(FWindow, LWidth, LHeight);
+    gtk_widget_queue_resize(FWidget);
+  end;
+end;
+
+procedure TGtk4Window.SetMinSize(AWidth, AHeight: Integer);
+begin
+  if (FMinSize.cx = AWidth) and (FMinSize.cy = AHeight) then
+    Exit;
+  FMinSize.cx := AWidth;
+  FMinSize.cy := AHeight;
+  gtk_widget_queue_resize(FWidget);
+end;
+
+procedure TGtk4Window.SetTitle(const ATitle: string);
+begin
+  gtk_window_set_title(FWindow, PAnsiChar(ATitle));
+end;
+
+procedure TGtk4Window.SetVisible(AValue: Boolean);
+begin
+  if AValue then
+  begin
+    gtk_widget_set_visible(FWidget, 1);
+    gtk_window_present(FWindow);
+  end
+  else
+    gtk_widget_set_visible(PGtkWidget(FWindow), 0);
+end;
+
+finalization
+  FreeAndNil(FHandles);
+
+end.

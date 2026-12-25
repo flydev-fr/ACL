@@ -5,3 +5,7 @@ Demo/dcu/
 Demo/ACLDemo.res
 Demo/lib/
 Demo/ACLDemo.lps
+Gtk4/lcl/units/
+Gtk4/lcl/bin/
+Gtk4/lcl/**/*.ppu
+Gtk4/lcl/**/*.o
