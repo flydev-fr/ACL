@@ -67,7 +67,7 @@ type
   TACLFlowLinkAnimation = (flaNone, flaDashes, flaGradient, flaParticles);
   TACLFlowLinkArrow = (flhTriangle, flhOpen, flhDot, flhNone);
   TACLFlowLinkRouting = (flrCurved, flrOrthogonal);
-  TACLFlowEasing = (feLinear, feInOut, feOutCubic, feSpring);
+  TACLFlowEasing = (feLinear, feInOut, feOutCubic);
   TACLFlowChange = (fcStructure, fcLayout, fcContent, fcState, fcSelection, fcLinkStyle);
   TACLFlowChanges = set of TACLFlowChange;
   TACLFlowPointArray = array of TPointF;
@@ -485,9 +485,9 @@ type
     FOwnRects: array[0..1] of TRectF;
     function Hits(const APoints: TACLFlowPointArray; AFirstHit: PInteger = nil): Integer;
     function BuildCurve(const A, B: TPointF; const AWay: TACLFlowPointArray): TACLFlowPointArray;
-    function BuildOrthogonal(const AAnchors: TACLFlowPointArray): TACLFlowPointArray;
+    function BuildOrthogonal(const AAnchors: TACLFlowPointArray; ARadius: Single): TACLFlowPointArray;
     function RouteCurved(const A, B: TPointF): TACLFlowPointArray;
-    function RouteOrthogonal(const A, B: TPointF): TACLFlowPointArray;
+    function RouteOrthogonal(const A, B: TPointF; ARadius: Single; AHits: PInteger = nil): TACLFlowPointArray;
   public
     constructor Create(ALink: TACLFlowLink);
     function Route: TACLFlowPointArray;
@@ -517,9 +517,6 @@ begin
         Result := 1 - Power(-2 * X + 2, 3) / 2;
     feOutCubic:
       Result := 1 - Power(1 - X, 3);
-    feSpring:
-      // A damped overshoot ("back out"): passes the target by about 10 % and settles.
-      Result := 1 + 2.70158 * Power(X - 1, 3) + 1.70158 * Power(X - 1, 2);
   else
     Result := X;
   end;
@@ -804,20 +801,27 @@ begin
       Break;
     LHit := LNextHit;
   end;
+  // A curve that still runs under a card - a link that goes backwards always crosses its own
+  // two cards - gives way to the right-angled route, drawn with wide corners.
+  if LBestHits > 0 then
+  begin
+    LTry := RouteOrthogonal(A, B, 22, @LHits);
+    if LHits < LBestHits then
+      LBest := LTry;
+  end;
   Result := LBest;
 end;
 
-function TFlowRouter.BuildOrthogonal(const AAnchors: TACLFlowPointArray): TACLFlowPointArray;
-const
-  Radius = 9;
-  ArcSteps = 5;
+function TFlowRouter.BuildOrthogonal(const AAnchors: TACLFlowPointArray; ARadius: Single): TACLFlowPointArray;
 var
+  ArcSteps: Integer;
   LCount: Integer;
   LIn, LOut, LRadius: Single;
   P, PA, PB, PC: TPointF;
   T, U: Single;
   I, J: Integer;
 begin
+  ArcSteps := EnsureRange(Round(ARadius / 2), 5, 14);
   SetLength(Result, System.Length(AAnchors) * (ArcSteps + 2));
   LCount := 0;
   Result[LCount] := AAnchors[0];
@@ -829,7 +833,7 @@ begin
     PC := AAnchors[I + 1];
     LIn := PB.Distance(PA);
     LOut := PB.Distance(PC);
-    LRadius := Min(Radius, Min(LIn, LOut) / 2);
+    LRadius := Min(ARadius, Min(LIn, LOut) / 2);
     if LRadius < 1 then
     begin
       Result[LCount] := PB;
@@ -854,7 +858,7 @@ begin
   SetLength(Result, LCount);
 end;
 
-function TFlowRouter.RouteOrthogonal(const A, B: TPointF): TACLFlowPointArray;
+function TFlowRouter.RouteOrthogonal(const A, B: TPointF; ARadius: Single; AHits: PInteger): TACLFlowPointArray;
 const
   HitCost = 100000;
 var
@@ -926,7 +930,9 @@ begin
         TPointF.Create(LX2, LRect.Bottom + 12), TPointF.Create(LX2, B.Y), B]);
     end;
   end;
-  Result := BuildOrthogonal(LBest);
+  if AHits <> nil then
+    AHits^ := Trunc(LBestScore / HitCost);
+  Result := BuildOrthogonal(LBest, ARadius);
 end;
 
 function TFlowRouter.Route: TACLFlowPointArray;
@@ -936,7 +942,7 @@ begin
   A := FLink.Source.Position;
   B := FLink.Target.Position;
   if FLink.Style.Routing = flrOrthogonal then
-    Result := RouteOrthogonal(A, B)
+    Result := RouteOrthogonal(A, B, 9)
   else
     Result := RouteCurved(A, B);
 end;

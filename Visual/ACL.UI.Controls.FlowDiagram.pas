@@ -102,7 +102,21 @@ type
   end;
 
   TACLFlowAnimationMode = (famSystem, famAlways, famNever);
-  TACLFlowRenderMode = (frmGdip, frmDirect2D);
+  // frmDefault: Direct2D when the system offers it, GDI+ otherwise.
+  TACLFlowRenderMode = (frmDefault, frmGdip, frmDirect2D);
+
+  { TACLFlowColors }
+
+  // The colours a flow control paints with, worked out from a TACLStyleFlowDiagram
+  // and the theme. Shared by TACLFlowDiagram and TACLFlowPalette, so that they match.
+  TACLFlowColorId = (fciCanvas, fciCard, fciBorder, fciText, fciMuted, fciGrid, fciAccent, fciLink,
+    fciInput, fciRunning, fciDone, fciFailed, fciWaiting);
+  TACLFlowColors = record
+    Dark: Boolean;
+    Colors: array[TACLFlowColorId] of TAlphaColor;
+    Kinds: array[TACLFlowNodeKind] of TAlphaColor;
+    procedure Update(AStyle: TACLStyleFlowDiagram);
+  end;
 
   TACLFlowCanLinkEvent = procedure (Sender: TObject;
     ASource, ATarget: TACLFlowPort; var AAllow: Boolean) of object;
@@ -123,8 +137,6 @@ type
 
   TACLFlowDiagram = class(TACLCustomControl)
   protected type
-    TColorId = (ciCanvas, ciCard, ciBorder, ciText, ciMuted, ciGrid, ciAccent, ciLink,
-      ciInput, ciRunning, ciDone, ciFailed, ciWaiting);
     TFontId = (fiText, fiBold, fiSmall, fiSmallBold);
     TDragMode = (dmNone, dmPending, dmMoveNodes, dmLink, dmRubber, dmPan, dmSlider, dmMinimap);
     TEditKind = (ekNone, ekField, ekTitle, ekTagAdd);
@@ -142,15 +154,15 @@ type
     DefaultCompactZoom = 0.5;
   strict private const
     CardRadius = 8;
-    RevealDuration = 450;
-    FadeDuration = 280;
+    DefaultRevealDuration = 450;
+    DefaultFadeDuration = 280;
     TimerInterval = 15;
     UndoLimit = 100;
     WM_FLOW_RELEASE = WM_USER + 71;
   strict private
     FAnimationMode: TACLFlowAnimationMode;
     FBorders: TACLBorders;
-    FColors: array[TColorId] of TAlphaColor;
+    FColors: array[TACLFlowColorId] of TAlphaColor;
     FCompactZoom: Single;
     FData: TACLFlowData;
     FDying: TObjectList<TDyingLink>;
@@ -164,7 +176,16 @@ type
     FOrigin: TPointF;
     FReadOnly: Boolean;
     FD2DRender: TACL2DRender;
+    FD2DFailed: Boolean;
     FDark: Boolean;
+    FFadeDuration: Integer;
+    FGhostKind: TACLFlowNodeKind;
+    FGhostRect: TRect;
+    FGhostTitle: string;
+    FGhostVisible: Boolean;
+    FRevealDuration: Integer;
+    FScaledFonts: array[TFontId] of TFont;
+    FScaledFontsScale: Single;
     FGdipRender: TACL2DRender;
     FRender: TACL2DRender; // the one that paints now
     FRenderMode: TACLFlowRenderMode;
@@ -233,6 +254,8 @@ type
     procedure SetAnimationMode(AValue: TACLFlowAnimationMode);
     procedure SetBorders(AValue: TACLBorders);
     procedure SetCompactZoom(AValue: Single);
+    procedure SetFadeDuration(AValue: Integer);
+    procedure SetRevealDuration(AValue: Integer);
     procedure SetGridSize(AValue: Integer);
     procedure SetLinkAnimations(AValue: Boolean);
     procedure SetReadOnly(AValue: Boolean);
@@ -255,11 +278,8 @@ type
     procedure CMMouseLeave(var Message: TMessage); message CM_MOUSELEAVE;
     procedure WMFlowRelease(var Message: TMessage); message WM_FLOW_RELEASE;
     procedure WMGetDlgCode(var Message: TWMGetDlgCode); message WM_GETDLGCODE;
-    procedure WMPaint(var Message: TWMPaint); message WM_PAINT;
   protected
     //# Geometry
-    function ClientToWorld(const P: TPoint): TPointF;
-    function WorldToClient(const P: TPointF): TPoint;
     function WorldRectToClient(const R: TRectF): TRect;
     function ViewRect: TRect;
     function ViewWorldRect: TRectF;
@@ -285,6 +305,13 @@ type
     procedure CreateRender;
     procedure DoPaint(ARender: TACL2DRender; const AClip: TRect);
     function Fit(const AText: string; AFont: TFontId; AWidth: Integer): string;
+    function TextWidth(const AText: string; AFont: TFontId): Single;
+    procedure DrawDropGhost;
+    function DoInsertNode(AKind: TACLFlowNodeKind; const ATitle: string;
+      AClientPos: PPoint; AInit: TACLFlowNodeEvent): TACLFlowNode;
+    function DropOrigin(const AClientPos: TPoint; AWidth: Integer): TPoint;
+    function FindFreeSpot(const AOrigin: TPoint; AWidth, AHeight: Integer; AIgnore: TACLFlowNode): TPoint;
+    function GetHintText(const P: TPoint): string;
     function WrapText(AField: TACLFlowField; AWidth: Integer): TACLFlowStringArray;
     function RoundPath(const R: TRectF; ATopLeft, ATopRight, ABottomRight, ABottomLeft: Single): TACL2DRenderPath;
     procedure FillRound(const R: TRectF; ARadius: Single; AColor: TAlphaColor);
@@ -294,7 +321,6 @@ type
     procedure DrawText(const AText: string; const R: TRect; AColor: TAlphaColor; AFont: TFontId;
       AHorz: TAlignment = taLeftJustify; AFit: Boolean = True);
     procedure DrawGrid(const AWorldClip: TRectF);
-    procedure DrawGlyph(AKind: TACLFlowNodeKind; const R: TRectF; AColor: TAlphaColor);
     procedure DrawSpinner(const ACenter: TPointF; ARadius: Single; AColor: TAlphaColor);
     procedure DrawNode(ANode: TACLFlowNode);
     procedure DrawNodeField(ANode: TACLFlowNode; AField: TACLFlowField; AAccent: TAlphaColor);
@@ -350,6 +376,30 @@ type
     procedure BeginUpdate;
     procedure EndUpdate;
     function HitTest(const P: TPoint): TACLFlowHitTest;
+    // Client pixels to and from the logical units of the model.
+    function ClientToWorld(const P: TPoint): TPointF;
+    function WorldToClient(const P: TPointF): TPoint;
+    // Where a card is painted now, in client pixels.
+    function NodeClientRect(ANode: TACLFlowNode): TRect;
+    // The text the hint window would show at this point: a port, a card (OnGetNodeHint), a link.
+    function HintAt(const P: TPoint): string;
+    // What a right click at this point does: selects what is there and raises OnContextMenu.
+    // A negative X stands for the menu key. True if the event handled it.
+    function ContextMenuAt(const P: TPoint): Boolean;
+
+    //# New cards. One undo step each; the new card is selected.
+    // AInit fills the card (ports, fields) before it is placed.
+    // InsertNode: the middle of the header goes to the point (client pixels), snapped to the grid.
+    // InsertNodeAtCenter: the middle of the view, moved aside until it covers no other card.
+    function InsertNode(AKind: TACLFlowNodeKind; const ATitle: string;
+      const AClientPos: TPoint; AInit: TACLFlowNodeEvent = nil): TACLFlowNode;
+    function InsertNodeAtCenter(AKind: TACLFlowNodeKind; const ATitle: string;
+      AInit: TACLFlowNodeEvent = nil): TACLFlowNode;
+    // The outline of a card that is being dragged in from another control (see TACLFlowPalette).
+    // The size is in logical units. False when the point is not over the canvas: nothing is shown.
+    function ShowDropGhost(const AClientPos: TPoint; AKind: TACLFlowNodeKind;
+      const ATitle: string; AWidth, AHeight: Integer): Boolean;
+    procedure HideDropGhost;
 
     //# Selection
     procedure ClearSelection;
@@ -402,6 +452,11 @@ type
     // Measured while something animates: paints per second and milliseconds per paint.
     property FramesPerSecond: Single read FFps;
     property PaintTime: Single read FPaintTime;
+    // The render that paints now: frmDirect2D or frmGdip, never frmDefault.
+    function ActiveRenderMode: TACLFlowRenderMode;
+    // Milliseconds a new link takes to draw itself on, and a deleted one to fade.
+    property LinkFadeDuration: Integer read FFadeDuration write SetFadeDuration;
+    property LinkRevealDuration: Integer read FRevealDuration write SetRevealDuration;
     property Origin: TPointF read FOrigin write SetOrigin;
     property Scale: Single read GetScale;
   published
@@ -412,7 +467,7 @@ type
     property GridSize: Integer read FGridSize write SetGridSize default DefaultGridSize;
     property LinkAnimations: Boolean read FLinkAnimations write SetLinkAnimations default True;
     property ReadOnly: Boolean read FReadOnly write SetReadOnly default False;
-    property RenderMode: TACLFlowRenderMode read FRenderMode write SetRenderMode default frmGdip;
+    property RenderMode: TACLFlowRenderMode read FRenderMode write SetRenderMode default frmDefault;
     property ResourceCollection;
     property ShowGrid: Boolean read FShowGrid write SetShowGrid default True;
     property ShowMinimap: Boolean read FShowMinimap write SetShowMinimap default True;
@@ -441,14 +496,20 @@ type
     property OnZoomChanged: TNotifyEvent read FOnZoomChanged write FOnZoomChanged;
   end;
 
+// The glyph of a card kind, drawn in the square R with one colour.
+procedure acFlowDrawKindGlyph(ARender: TACL2DRender; AKind: TACLFlowNodeKind; const R: TRectF; AColor: TAlphaColor);
+
 implementation
 
 uses
+  {Winapi.}D2D1,
   ACL.Graphics.Ex.D2D,
+  ACL.Graphics.Ex.D2D.Types,
   ACL.Graphics.Ex.Gdip;
 
 type
   TWinControlAccess = class(TWinControl);
+  TDirect2DRenderAccess = class(TACLDirect2DAbstractRender);
 
 const
   ClipboardSignature = '<!--acl-flow-->';
@@ -535,10 +596,15 @@ begin
   FShowMinimap := True;
   FSnapToGrid := True;
   FLinkAnimations := True;
+  FRevealDuration := DefaultRevealDuration;
+  FFadeDuration := DefaultFadeDuration;
   FHot.Reset;
   FDragHit.Reset;
   for LFont := Low(TFontId) to High(TFontId) do
+  begin
     FFonts[LFont] := TFont.Create;
+    FScaledFonts[LFont] := TFont.Create;
+  end;
   FFitCache := TDictionary<string, string>.Create;
   FDying := TObjectList<TDyingLink>.Create(True);
   FDragStarts := TDictionary<TACLFlowNode, TPoint>.Create;
@@ -587,7 +653,10 @@ begin
   FreeAndNil(FStyleScrollBox);
   FreeAndNil(FStyle);
   for LFont := Low(TFontId) to High(TFontId) do
+  begin
     FreeAndNil(FFonts[LFont]);
+    FreeAndNil(FScaledFonts[LFont]);
+  end;
 end;
 
 procedure TACLFlowDiagram.BeginUpdate;
@@ -615,21 +684,13 @@ end;
 procedure TACLFlowDiagram.CreateWnd;
 begin
   inherited;
-  if FRenderMode = frmDirect2D then
-    HandlerRenderRecreate(nil);
+  FD2DFailed := False;
   UpdateScrollBars;
   UpdateTimer;
 end;
 
 procedure TACLFlowDiagram.DestroyWnd;
-var
-  LIntf: IACL2DRenderWndBased;
 begin
-  if Supports(FD2DRender, IACL2DRenderWndBased, LIntf) then
-  begin
-    LIntf.SetWndHandle(0);
-    LIntf := nil;
-  end;
   if FTimer <> nil then
     FTimer.Enabled := False;
   inherited;
@@ -646,19 +707,19 @@ function TACLFlowDiagram.StateColor(AState: TACLFlowNodeState): TAlphaColor;
 begin
   case AState of
     fnsRunning:
-      Result := FColors[ciRunning];
+      Result := FColors[fciRunning];
     fnsWaiting:
-      Result := FColors[ciWaiting];
+      Result := FColors[fciWaiting];
     fnsDone:
-      Result := FColors[ciDone];
+      Result := FColors[fciDone];
     fnsFailed:
-      Result := FColors[ciFailed];
+      Result := FColors[fciFailed];
   else
-    Result := FColors[ciMuted];
+    Result := FColors[fciMuted];
   end;
 end;
 
-procedure TACLFlowDiagram.UpdateResources;
+procedure TACLFlowColors.Update(AStyle: TACLStyleFlowDiagram);
 const
   KindDark: array[TACLFlowNodeKind] of TAlphaColor = (
     $FFF0B24A, $FF6CB2F0, $FF4FD1B5, $FFB79CF5, $FFFF9F5A, $FFF28BB5, $FF9AA7B8, $FF6FD08C);
@@ -682,30 +743,27 @@ const
     Result := AColor;
     for I := 1 to 8 do
     begin
-      if acFlowContrast(Result, FColors[ciCard]) >= 3 then
+      if acFlowContrast(Result, Colors[fciCard]) >= 3 then
         Break;
-      Result := acFlowLerp(Result, FColors[ciText], 0.15);
+      Result := acFlowLerp(Result, Colors[fciText], 0.15);
     end;
   end;
 
 var
   LBackground: TAlphaColor;
   LDark: Boolean;
-  LHeight: Integer;
   LKind: TACLFlowNodeKind;
   LText: TAlphaColor;
 begin
-  if FStyle = nil then
-    Exit;
   if TACLApplication.IsDarkMode then
-    LBackground := Pick(Style.ColorContent1, TAlphaColor($FF202020))
+    LBackground := Pick(AStyle.ColorContent1, TAlphaColor($FF202020))
   else
-    LBackground := Pick(Style.ColorContent1, TAlphaColor($FFFFFFFF));
+    LBackground := Pick(AStyle.ColorContent1, TAlphaColor($FFFFFFFF));
   LDark := acFlowLuminance(LBackground) < 0.25;
   if LDark then
-    LText := Pick(Style.ColorText, TAlphaColor($FFE8E8E8))
+    LText := Pick(AStyle.ColorText, TAlphaColor($FFE8E8E8))
   else
-    LText := Pick(Style.ColorText, TAlphaColor($FF1E1E1E));
+    LText := Pick(AStyle.ColorText, TAlphaColor($FF1E1E1E));
   // The text colour of the skin may belong to another theme than the background.
   if acFlowContrast(LText, LBackground) < 4 then
   begin
@@ -715,46 +773,63 @@ begin
       LText := TAlphaColor($FF1E1E1E);
   end;
 
-  FDark := LDark;
-  FColors[ciText] := LText;
+  Dark := LDark;
+  Colors[fciText] := LText;
   if LDark then
   begin
-    FColors[ciCanvas] := acFlowLerp(LBackground, TAlphaColor.Black, 0.28);
-    FColors[ciCard] := Pick(Style.ColorCard, acFlowBlend(LText, LBackground, 16));
-    FColors[ciAccent] := Pick(Style.ColorAccent, TAlphaColor($FF6CB2F0));
-    FColors[ciRunning] := Pick(Style.ColorStateRunning, TAlphaColor($FF58A6FF));
-    FColors[ciDone] := Pick(Style.ColorStateDone, TAlphaColor($FF56D364));
-    FColors[ciFailed] := Pick(Style.ColorStateFailed, TAlphaColor($FFFF7B72));
-    FColors[ciWaiting] := Pick(Style.ColorStateWaiting, TAlphaColor($FFE3B341));
+    Colors[fciCanvas] := acFlowLerp(LBackground, TAlphaColor.Black, 0.28);
+    Colors[fciCard] := Pick(AStyle.ColorCard, acFlowBlend(LText, LBackground, 16));
+    Colors[fciAccent] := Pick(AStyle.ColorAccent, TAlphaColor($FF6CB2F0));
+    Colors[fciRunning] := Pick(AStyle.ColorStateRunning, TAlphaColor($FF58A6FF));
+    Colors[fciDone] := Pick(AStyle.ColorStateDone, TAlphaColor($FF56D364));
+    Colors[fciFailed] := Pick(AStyle.ColorStateFailed, TAlphaColor($FFFF7B72));
+    Colors[fciWaiting] := Pick(AStyle.ColorStateWaiting, TAlphaColor($FFE3B341));
   end
   else
   begin
-    FColors[ciCanvas] := acFlowBlend(LText, LBackground, 14);
-    FColors[ciCard] := Pick(Style.ColorCard, acFlowLerp(LBackground, TAlphaColor.White, 0.7));
-    FColors[ciAccent] := Pick(Style.ColorAccent, TAlphaColor($FF1F6FBF));
-    FColors[ciRunning] := Pick(Style.ColorStateRunning, TAlphaColor($FF1565C0));
-    FColors[ciDone] := Pick(Style.ColorStateDone, TAlphaColor($FF2E7D32));
-    FColors[ciFailed] := Pick(Style.ColorStateFailed, TAlphaColor($FFC62828));
-    FColors[ciWaiting] := Pick(Style.ColorStateWaiting, TAlphaColor($FF9A6700));
+    Colors[fciCanvas] := acFlowBlend(LText, LBackground, 14);
+    Colors[fciCard] := Pick(AStyle.ColorCard, acFlowLerp(LBackground, TAlphaColor.White, 0.7));
+    Colors[fciAccent] := Pick(AStyle.ColorAccent, TAlphaColor($FF1F6FBF));
+    Colors[fciRunning] := Pick(AStyle.ColorStateRunning, TAlphaColor($FF1565C0));
+    Colors[fciDone] := Pick(AStyle.ColorStateDone, TAlphaColor($FF2E7D32));
+    Colors[fciFailed] := Pick(AStyle.ColorStateFailed, TAlphaColor($FFC62828));
+    Colors[fciWaiting] := Pick(AStyle.ColorStateWaiting, TAlphaColor($FF9A6700));
   end;
-  FColors[ciBorder] := Pick(Style.ColorCardBorder, acFlowBlend(LText, FColors[ciCard], 52));
-  FColors[ciMuted] := Pick(Style.ColorTextMuted, acFlowBlend(LText, FColors[ciCard], 158));
-  FColors[ciGrid] := Pick(Style.ColorGrid, acFlowBlend(LText, FColors[ciCanvas], 44));
-  FColors[ciLink] := Pick(Style.ColorLink, acFlowBlend(LText, FColors[ciCanvas], 140));
-  FColors[ciInput] := acFlowBlend(LText, FColors[ciCard], 18);
-  FColors[ciAccent] := Readable(FColors[ciAccent]);
-  FColors[ciRunning] := Readable(FColors[ciRunning]);
-  FColors[ciDone] := Readable(FColors[ciDone]);
-  FColors[ciFailed] := Readable(FColors[ciFailed]);
-  FColors[ciWaiting] := Readable(FColors[ciWaiting]);
+  Colors[fciBorder] := Pick(AStyle.ColorCardBorder, acFlowBlend(LText, Colors[fciCard], 52));
+  Colors[fciMuted] := Pick(AStyle.ColorTextMuted, acFlowBlend(LText, Colors[fciCard], 158));
+  Colors[fciGrid] := Pick(AStyle.ColorGrid, acFlowBlend(LText, Colors[fciCanvas], 44));
+  Colors[fciLink] := Pick(AStyle.ColorLink, acFlowBlend(LText, Colors[fciCanvas], 140));
+  Colors[fciInput] := acFlowBlend(LText, Colors[fciCard], 18);
+  Colors[fciAccent] := Readable(Colors[fciAccent]);
+  Colors[fciRunning] := Readable(Colors[fciRunning]);
+  Colors[fciDone] := Readable(Colors[fciDone]);
+  Colors[fciFailed] := Readable(Colors[fciFailed]);
+  Colors[fciWaiting] := Readable(Colors[fciWaiting]);
   for LKind := Low(LKind) to High(LKind) do
   begin
     if LDark then
-      FKindColors[LKind] := Pick(Style.GetColor(12 + Ord(LKind)), KindDark[LKind])
+      Kinds[LKind] := Pick(AStyle.GetColor(12 + Ord(LKind)), KindDark[LKind])
     else
-      FKindColors[LKind] := Pick(Style.GetColor(12 + Ord(LKind)), KindLight[LKind]);
-    FKindColors[LKind] := Readable(FKindColors[LKind]);
+      Kinds[LKind] := Pick(AStyle.GetColor(12 + Ord(LKind)), KindLight[LKind]);
+    Kinds[LKind] := Readable(Kinds[LKind]);
   end;
+end;
+
+procedure TACLFlowDiagram.UpdateResources;
+var
+  LColor: TACLFlowColorId;
+  LColors: TACLFlowColors;
+  LHeight: Integer;
+  LKind: TACLFlowNodeKind;
+begin
+  if FStyle = nil then
+    Exit;
+  LColors.Update(Style);
+  FDark := LColors.Dark;
+  for LColor := Low(LColor) to High(LColor) do
+    FColors[LColor] := LColors.Colors[LColor];
+  for LKind := Low(LKind) to High(LKind) do
+    FKindColors[LKind] := LColors.Kinds[LKind];
 
   // The fonts are kept at 96 dpi: the world transform of the render scales them with the cards.
   FFonts[fiText].Assign(Style.FontText);
@@ -770,6 +845,7 @@ begin
   FFonts[fiSmall].Height := MulDiv(LHeight, 11, 12);
   FFonts[fiSmallBold].Assign(FFonts[fiSmall]);
   FFonts[fiSmallBold].Style := FFonts[fiSmallBold].Style + [fsBold];
+  FScaledFontsScale := 0;
   FFitCache.Clear;
   if FData <> nil then
     FData.InvalidateLayout;
@@ -927,6 +1003,12 @@ end;
 function TACLFlowDiagram.NodeTitleRect(ANode: TACLFlowNode): TRect;
 begin
   Result := Rect(ANode.Left + 38, ANode.Top + 7, NodeButtonRect(ANode, 1).Left - 4, ANode.Top + 29);
+end;
+
+function TACLFlowDiagram.NodeClientRect(ANode: TACLFlowNode): TRect;
+begin
+  FData.Validate;
+  Result := WorldRectToClient(RectFOf(ANode.Bounds));
 end;
 
 function TACLFlowDiagram.HitTest(const P: TPoint): TACLFlowHitTest;
@@ -1308,7 +1390,7 @@ begin
     end;
     if LLink.RevealStart <> 0 then
     begin
-      if not LAllowed or (LNow - LLink.RevealStart >= RevealDuration) then
+      if not LAllowed or (LNow - LLink.RevealStart >= FRevealDuration) then
       begin
         LLink.RevealStart := 0;
         LStop := True;
@@ -1319,7 +1401,7 @@ begin
   for I := FDying.Count - 1 downto 0 do
   begin
     InvalidateWorld(FDying[I].Bounds, 12);
-    if LNow - FDying[I].Start >= FadeDuration then
+    if LNow - FDying[I].Start >= FFadeDuration then
     begin
       FDying.Delete(I);
       LStop := True;
@@ -1822,6 +1904,8 @@ var
   LMemo: TACLMemo;
   LSpin: TACLSpinEdit;
   LTags: TACLFlowStringArray;
+  LFontHeight: Integer;
+  LPPI: Integer;
   I: Integer;
 begin
   EndEdit(True);
@@ -1908,6 +1992,17 @@ begin
     LChoices.Free;
   end;
   TWinControlAccess(FEditor).OnExit := HandlerEditorExit;
+  // The editor is a real control: it takes the scale of the card it sits on,
+  // so that its font and its buttons follow the zoom.
+  LPPI := EnsureRange(Round(FCurrentPPI * FZoom), 48, 480);
+  if LPPI <> TWinControlAccess(FEditor).FCurrentPPI then
+  begin
+    // The font of the editor is the font of its parent: it has to be let go before it can change.
+    LFontHeight := TWinControlAccess(FEditor).Font.Height;
+    TWinControlAccess(FEditor).ParentFont := False;
+    FEditor.ScaleForPPI(LPPI);
+    TWinControlAccess(FEditor).Font.Height := MulDiv(LFontHeight, LPPI, FCurrentPPI);
+  end;
   PositionEditor;
   FEditor.Visible := True;
   FEditor.BringToFront;
@@ -1923,6 +2018,7 @@ end;
 procedure TACLFlowDiagram.PositionEditor;
 var
   LHeight: Integer;
+  LPPI: Integer;
   LRect: TRect;
   LView: TRect;
   LWorld: TRect;
@@ -1940,12 +2036,14 @@ begin
   end;
   LRect := WorldRectToClient(RectFOf(LWorld));
   LHeight := LRect.Height;
+  // The least sizes follow the zoom as the editor does.
+  LPPI := TWinControlAccess(FEditor).FCurrentPPI;
   if FEditor is TACLMemo then
-    LHeight := Max(LHeight, dpiApply(96, FCurrentPPI))
+    LHeight := Max(LHeight, dpiApply(96, LPPI))
   else
-    LHeight := Max(LHeight, dpiApply(22, FCurrentPPI));
-  if LRect.Width < dpiApply(90, FCurrentPPI) then
-    LRect.Right := LRect.Left + dpiApply(90, FCurrentPPI);
+    LHeight := Max(LHeight, dpiApply(22, LPPI));
+  if LRect.Width < dpiApply(90, LPPI) then
+    LRect.Right := LRect.Left + dpiApply(90, LPPI);
   if not (FEditor is TACLMemo) then
     LRect.Top := LRect.Top - (LHeight - LRect.Height) div 2;
   LRect.Bottom := LRect.Top + LHeight;
@@ -2632,21 +2730,227 @@ begin
   end;
 end;
 
-procedure TACLFlowDiagram.DoContextPopup(MousePos: TPoint; var Handled: Boolean);
+function TACLFlowDiagram.FindFreeSpot(const AOrigin: TPoint; AWidth, AHeight: Integer; AIgnore: TACLFlowNode): TPoint;
+const
+  Margin = 12;
+var
+  LFree: Boolean;
+  LNode: TACLFlowNode;
+  LRect: TRect;
+  LRing, LStep, DX, DY: Integer;
+begin
+  // Rings around the wanted place, nearest first. The steps are whole grid cells,
+  // so a place that was on the grid stays on it.
+  LStep := Max(FGridSize, 1);
+  LStep := LStep * Max(1, Round(32 / LStep));
+  for LRing := 0 to 60 do
+    for DY := -LRing to LRing do
+      for DX := -LRing to LRing do
+        if Max(Abs(DX), Abs(DY)) = LRing then
+        begin
+          Result := Point(AOrigin.X + DX * LStep, AOrigin.Y + DY * LStep);
+          LRect := Rect(Result.X - Margin, Result.Y - Margin, Result.X + AWidth + Margin, Result.Y + AHeight + Margin);
+          LFree := True;
+          for LNode in FData.Nodes do
+            if (LNode <> AIgnore) and LNode.Bounds.IntersectsWith(LRect) then
+            begin
+              LFree := False;
+              Break;
+            end;
+          if LFree then
+            Exit;
+        end;
+  Result := AOrigin;
+end;
+
+function TACLFlowDiagram.DropOrigin(const AClientPos: TPoint; AWidth: Integer): TPoint;
+var
+  LWorld: TPointF;
+begin
+  // The pointer holds the card by the middle of its header.
+  LWorld := ClientToWorld(AClientPos);
+  Result := Point(Snap(Round(LWorld.X) - AWidth div 2), Snap(Round(LWorld.Y) - acFlowHeaderHeight div 2));
+end;
+
+function TACLFlowDiagram.DoInsertNode(AKind: TACLFlowNodeKind; const ATitle: string;
+  AClientPos: PPoint; AInit: TACLFlowNodeEvent): TACLFlowNode;
+var
+  LCenter: TPointF;
+  LSpot: TPoint;
+begin
+  Result := nil;
+  if FReadOnly then
+    Exit;
+  if IsEditing then
+    EndEdit(True);
+  HideDropGhost;
+  PushUndo;
+  FData.BeginUpdate;
+  try
+    Result := FData.AddNode(AKind, ATitle);
+    try
+      if Assigned(AInit) then
+        AInit(Self, Result);
+    except
+      // Half a card is no card: the flow and the undo list are as they were.
+      FData.DeleteNode(Result);
+      if FUndo.Count > 0 then
+        FUndo.Delete(FUndo.Count - 1);
+      raise;
+    end;
+    if AClientPos <> nil then
+      LSpot := DropOrigin(AClientPos^, Result.Width)
+    else
+    begin
+      LCenter := ViewWorldRect.CenterPoint;
+      LSpot := Point(Snap(Round(LCenter.X) - Result.Width div 2), Snap(Round(LCenter.Y) - Result.Height div 2));
+      LSpot := FindFreeSpot(LSpot, Result.Width, Result.Height, Result);
+    end;
+    Result.MoveTo(LSpot.X, LSpot.Y);
+  finally
+    FData.EndUpdate;
+  end;
+  Select(Result);
+  if AClientPos = nil then
+    MakeVisible(Result);
+  DoChanged;
+end;
+
+function TACLFlowDiagram.InsertNode(AKind: TACLFlowNodeKind; const ATitle: string;
+  const AClientPos: TPoint; AInit: TACLFlowNodeEvent): TACLFlowNode;
+begin
+  Result := DoInsertNode(AKind, ATitle, @AClientPos, AInit);
+end;
+
+function TACLFlowDiagram.InsertNodeAtCenter(AKind: TACLFlowNodeKind; const ATitle: string;
+  AInit: TACLFlowNodeEvent): TACLFlowNode;
+begin
+  Result := DoInsertNode(AKind, ATitle, nil, AInit);
+end;
+
+function TACLFlowDiagram.ShowDropGhost(const AClientPos: TPoint; AKind: TACLFlowNodeKind;
+  const ATitle: string; AWidth, AHeight: Integer): Boolean;
+var
+  LOrigin: TPoint;
+  LRect: TRect;
+begin
+  Result := not FReadOnly and HandleAllocated and ViewRect.Contains(AClientPos);
+  if not Result then
+  begin
+    HideDropGhost;
+    Exit;
+  end;
+  AWidth := Max(AWidth, acFlowNodeMinWidth);
+  LOrigin := DropOrigin(AClientPos, AWidth);
+  LRect := Rect(LOrigin.X, LOrigin.Y, LOrigin.X + AWidth, LOrigin.Y + Max(AHeight, acFlowHeaderHeight));
+  if not FGhostVisible or (LRect <> FGhostRect) or (AKind <> FGhostKind) or (ATitle <> FGhostTitle) then
+  begin
+    FGhostVisible := True;
+    FGhostRect := LRect;
+    FGhostKind := AKind;
+    FGhostTitle := ATitle;
+    Invalidate;
+  end;
+end;
+
+procedure TACLFlowDiagram.HideDropGhost;
+begin
+  if FGhostVisible then
+  begin
+    FGhostVisible := False;
+    Invalidate;
+  end;
+end;
+
+procedure TACLFlowDiagram.DrawDropGhost;
+var
+  LAccent: TAlphaColor;
+  LHeader, LRect: TRectF;
+  LPath: TACL2DRenderPath;
+  LRadius: Single;
+begin
+  LRect := RectFOf(FGhostRect);
+  LAccent := KindColor(FGhostKind);
+  FillRound(LRect, CardRadius, WithAlpha(FColors[fciCard], 180));
+  LHeader := LRect;
+  LHeader.Bottom := Min(LRect.Bottom, LRect.Top + acFlowHeaderHeight);
+  LRadius := IfThen(LHeader.Bottom >= LRect.Bottom, CardRadius, 0);
+  LPath := RoundPath(LHeader, CardRadius, CardRadius, LRadius, LRadius);
+  try
+    FRender.FillPath(LPath, WithAlpha(LAccent, 70));
+  finally
+    LPath.Free;
+  end;
+  LHeader := TRectF.Create(LRect.Left + 10, LRect.Top + 8, LRect.Left + 30, LRect.Top + 28);
+  FillRound(LHeader, 5, LAccent);
+  LHeader.Inflate(-4, -4);
+  if acFlowContrast(FColors[fciCard], LAccent) >= 2.2 then
+    acFlowDrawKindGlyph(FRender, FGhostKind, LHeader, FColors[fciCard])
+  else
+    acFlowDrawKindGlyph(FRender, FGhostKind, LHeader, FColors[fciText]);
+  DrawText(FGhostTitle, Rect(FGhostRect.Left + 38, FGhostRect.Top + 8, FGhostRect.Right - 10, FGhostRect.Top + 28),
+    FColors[fciText], fiBold);
+  LPath := RoundPath(LRect, CardRadius, CardRadius, CardRadius, CardRadius);
+  try
+    FRender.DrawPath(LPath, LAccent, Max(1.5, 1.5 / GetScale), ssDash);
+  finally
+    LPath.Free;
+  end;
+end;
+
+function TACLFlowDiagram.ContextMenuAt(const P: TPoint): Boolean;
 var
   LHit: TACLFlowHitTest;
+  LPos: TPoint;
 begin
-  if (MousePos.X < 0) and (SelectedNode <> nil) then
-    MousePos := WorldToClient(TPointF.Create(SelectedNode.Left + 20, SelectedNode.Top + 20));
-  LHit := HitTest(MousePos);
+  LPos := P;
+  if (LPos.X < 0) and (SelectedNode <> nil) then
+    LPos := WorldToClient(TPointF.Create(SelectedNode.Left + 20, SelectedNode.Top + 20));
+  LHit := HitTest(LPos);
   if (LHit.Node <> nil) and not LHit.Node.Selected then
     Select(LHit.Node)
   else if LHit.Link <> nil then
     SelectLink(LHit.Link);
+  Result := False;
   if Assigned(FOnContextMenu) then
-    FOnContextMenu(Self, LHit, ClientToScreen(MousePos), Handled);
+    FOnContextMenu(Self, LHit, ClientToScreen(LPos), Result);
+end;
+
+procedure TACLFlowDiagram.DoContextPopup(MousePos: TPoint; var Handled: Boolean);
+begin
+  Handled := ContextMenuAt(MousePos);
   if not Handled then
     inherited;
+end;
+
+function TACLFlowDiagram.GetHintText(const P: TPoint): string;
+var
+  LHit: TACLFlowHitTest;
+begin
+  Result := '';
+  LHit := HitTest(P);
+  if LHit.Kind = fhPort then
+  begin
+    Result := LHit.Port.Caption;
+    if Result = '' then
+      Result := LHit.Port.Id;
+    if LHit.Port.DataType <> '' then
+      Result := Result + ' (' + LHit.Port.DataType + ')';
+  end
+  else if LHit.Node <> nil then
+  begin
+    Result := LHit.Node.Hint;
+    if Assigned(FOnGetNodeHint) then
+      FOnGetNodeHint(Self, LHit.Node, Result);
+  end
+  else if LHit.Link <> nil then
+    Result := LHit.Link.Caption;
+end;
+
+function TACLFlowDiagram.HintAt(const P: TPoint): string;
+begin
+  Result := Hint;
+  DoGetHint(P, Result);
 end;
 
 procedure TACLFlowDiagram.DoGetHint(const P: TPoint; var AHint: string);
@@ -2654,22 +2958,9 @@ var
   LHit: TACLFlowHitTest;
 begin
   LHit := HitTest(P);
-  if LHit.Kind = fhPort then
-  begin
-    AHint := LHit.Port.Caption;
-    if AHint = '' then
-      AHint := LHit.Port.Id;
-    if LHit.Port.DataType <> '' then
-      AHint := AHint + ' (' + LHit.Port.DataType + ')';
-  end
-  else if LHit.Node <> nil then
-  begin
-    AHint := LHit.Node.Hint;
-    if Assigned(FOnGetNodeHint) then
-      FOnGetNodeHint(Self, LHit.Node, AHint);
-  end
-  else if LHit.Link <> nil then
-    AHint := LHit.Link.Caption;
+  // Over the empty canvas the hint of the control itself stays.
+  if (LHit.Node <> nil) or (LHit.Link <> nil) then
+    AHint := GetHintText(P);
   inherited;
 end;
 
@@ -2745,8 +3036,30 @@ begin
   if FRenderMode <> AValue then
   begin
     FRenderMode := AValue;
-    HandlerRenderRecreate(nil);
+    FD2DFailed := False;
+    FScaledFontsScale := 0;
+    FFitCache.Clear;
+    Invalidate;
   end;
+end;
+
+function TACLFlowDiagram.ActiveRenderMode: TACLFlowRenderMode;
+begin
+  CreateRender;
+  if (FRenderMode <> frmGdip) and (FD2DRender <> nil) then
+    Result := frmDirect2D
+  else
+    Result := frmGdip;
+end;
+
+procedure TACLFlowDiagram.SetFadeDuration(AValue: Integer);
+begin
+  FFadeDuration := Max(AValue, 1);
+end;
+
+procedure TACLFlowDiagram.SetRevealDuration(AValue: Integer);
+begin
+  FRevealDuration := Max(AValue, 1);
 end;
 
 procedure TACLFlowDiagram.SetShowGrid(AValue: Boolean);
@@ -2782,22 +3095,22 @@ end;
 {$REGION ' Drawing '}
 
 procedure TACLFlowDiagram.CreateRender;
-var
-  LIntf: IACL2DRenderWndBased;
 begin
-  if (FD2DRender = nil) and (FRenderMode = frmDirect2D) and HandleAllocated and
+  // frmDefault and frmDirect2D both ask for Direct2D; where it is missing, GDI+ paints.
+  // Direct2D draws into the device context of WM_PAINT, as GDI+ does, and not into a swap chain
+  // of the window: a swap chain hides the child windows (the scroll bars, the in-place editor)
+  // and the window cannot go back to GDI painting afterwards.
+  if (FD2DRender = nil) and not FD2DFailed and (FRenderMode <> frmGdip) and
     not (csDesigning in ComponentState) then
   begin
-    if TACLDirect2D.TryCreateRender(HandlerRenderRecreate, WindowHandle, FD2DRender) then
-    begin
-      if Supports(FD2DRender, IACL2DRenderWndBased, LIntf) then
-      begin
-        LIntf.SetWndHandle(Handle);
-        LIntf := nil;
-      end;
-    end
-    else
+    try
+      if TACLDirect2D.Initialize then
+        FD2DRender := TACLDirect2DGdiCompatibleRender.Create(HandlerRenderRecreate);
+    except
       FD2DRender := nil;
+    end;
+    // Not asked again at each paint; a new window handle or a new RenderMode asks again.
+    FD2DFailed := FD2DRender = nil;
   end;
   if FGdipRender = nil then
     FGdipRender := TACLGdiplusRender.Create;
@@ -2805,50 +3118,55 @@ end;
 
 procedure TACLFlowDiagram.HandlerRenderRecreate(Sender: TObject);
 begin
+  // Also called by the Direct2D render at the end of a paint, when its device was lost.
   FreeAndNil(FD2DRender);
+  FD2DFailed := False;
+  FScaledFontsScale := 0;
   FFitCache.Clear;
   if HandleAllocated then
-  begin
-    CreateRender;
     Invalidate;
-  end;
-end;
-
-procedure TACLFlowDiagram.WMPaint(var Message: TWMPaint);
-var
-  LPaintStruct: TPaintStruct;
-begin
-  if (FRenderMode = frmDirect2D) and (Message.DC = 0) and HandleAllocated then
-  begin
-    CreateRender;
-    if FD2DRender <> nil then
-    begin
-      BeginPaint(Handle, LPaintStruct);
-      try
-        FD2DRender.BeginPaint(0, ClientRect, LPaintStruct.rcPaint);
-        try
-          DoPaint(FD2DRender, LPaintStruct.rcPaint);
-        finally
-          FD2DRender.EndPaint;
-        end;
-      finally
-        EndPaint(Handle, LPaintStruct);
-      end;
-      Exit;
-    end;
-  end;
-  inherited;
 end;
 
 procedure TACLFlowDiagram.Paint;
+var
+  LDone: Boolean;
+  LRender: TACL2DRender;
+  LStart, LStop: Int64;
 begin
+  // The time of a paint runs to the end of EndPaint: there Direct2D sends its work to the device.
+  QueryPerformanceCounter(LStart);
   CreateRender;
-  FGdipRender.BeginPaint(Canvas.Handle, ClientRect, Canvas.ClipRect);
+  LRender := FGdipRender;
+  if (FRenderMode <> frmGdip) and (FD2DRender <> nil) then
+    LRender := FD2DRender;
+  LDone := False;
+  if LRender = FD2DRender then
   try
-    DoPaint(FGdipRender, Canvas.ClipRect);
-  finally
-    FGdipRender.EndPaint;
+    LRender.BeginPaint(Canvas.Handle, ClientRect, Canvas.ClipRect);
+    try
+      DoPaint(LRender, Canvas.ClipRect);
+    finally
+      LRender.EndPaint;
+    end;
+    LDone := True;
+  except
+    // Direct2D gave up (driver, remote session): GDI+ takes over for good.
+    FreeAndNil(FD2DRender);
+    FD2DFailed := True;
+    FFitCache.Clear;
   end;
+  if not LDone then
+  begin
+    FGdipRender.BeginPaint(Canvas.Handle, ClientRect, Canvas.ClipRect);
+    try
+      DoPaint(FGdipRender, Canvas.ClipRect);
+    finally
+      FGdipRender.EndPaint;
+    end;
+  end;
+  QueryPerformanceCounter(LStop);
+  Inc(FStatFrames);
+  Inc(FPaintTicks, LStop - LStart);
 end;
 
 procedure TACLFlowDiagram.DoPaint(ARender: TACL2DRender; const AClip: TRect);
@@ -2859,19 +3177,21 @@ var
   LNode: TACLFlowNode;
   LRect: TRectF;
   LScale: Single;
-  LStart, LStop: Int64;
   LState: TACL2DRenderRawData;
   LView: TRect;
   LWorldClip: TRectF;
   LXForm: TXForm;
   I: Integer;
 begin
-  QueryPerformanceCounter(LStart);
   FRender := ARender;
   try
     FData.Validate;
     ARender.SetGeometrySmoothing(TACLBoolean.True);
-    ARender.FillRectangle(ClientRect, FColors[ciCanvas]);
+    // The Direct2D render of ACL starts each paint with the smoothing off and has no switch for it:
+    // curves and thin links came out as stairs. The device context is asked directly.
+    if ARender is TACLDirect2DAbstractRender then
+      TDirect2DRenderAccess(ARender).FDeviceContext.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    ARender.FillRectangle(ClientRect, FColors[fciCanvas]);
     LView := ViewRect;
     if ARender.Clip(LView, LClipData) then
     try
@@ -2913,14 +3233,16 @@ begin
         for LLink in FData.Links do
           if LLink.Caption <> '' then
             DrawLinkCaption(LLink);
+        if FGhostVisible then
+          DrawDropGhost;
         if FDragMode = dmLink then
           DrawDragLink;
         if FDragMode = dmRubber then
         begin
           LRect := FRubber;
           LRect.NormalizeRect;
-          ARender.FillRectangle(LRect.Left, LRect.Top, LRect.Right, LRect.Bottom, WithAlpha(FColors[ciAccent], 36));
-          ARender.DrawRectangle(LRect.Left, LRect.Top, LRect.Right, LRect.Bottom, FColors[ciAccent], 1 / LScale);
+          ARender.FillRectangle(LRect.Left, LRect.Top, LRect.Right, LRect.Bottom, WithAlpha(FColors[fciAccent], 36));
+          ARender.DrawRectangle(LRect.Left, LRect.Top, LRect.Right, LRect.Bottom, FColors[fciAccent], 1 / LScale);
         end;
       finally
         ARender.RestoreWorldTransform(LState);
@@ -2931,13 +3253,17 @@ begin
       ARender.ClipRestore(LClipData);
     end;
     if FBorders <> [] then
-      ARender.DrawRectangle(ClientRect, FColors[ciBorder], 1);
+    begin
+      // Four filled strips: a stroked rectangle lies half outside the window, and each render
+      // rounds that half its own way.
+      ARender.FillRectangle(Rect(0, 0, ClientWidth, 1), FColors[fciBorder]);
+      ARender.FillRectangle(Rect(0, ClientHeight - 1, ClientWidth, ClientHeight), FColors[fciBorder]);
+      ARender.FillRectangle(Rect(0, 1, 1, ClientHeight - 1), FColors[fciBorder]);
+      ARender.FillRectangle(Rect(ClientWidth - 1, 1, ClientWidth, ClientHeight - 1), FColors[fciBorder]);
+    end;
   finally
     FRender := nil;
   end;
-  QueryPerformanceCounter(LStop);
-  Inc(FStatFrames);
-  Inc(FPaintTicks, LStop - LStart);
 end;
 
 function TACLFlowDiagram.Fit(const AText: string; AFont: TFontId; AWidth: Integer): string;
@@ -2949,10 +3275,11 @@ begin
     Exit('');
   if FRender = nil then
     Exit(AText);
-  LKey := Char(Ord('0') + Ord(AFont)) + IntToStr(AWidth) + #1 + AText;
+  // The width of a text depends on the scale (see TextWidth): the scale is part of the key.
+  LKey := Char(Ord('0') + Ord(AFont)) + IntToStr(AWidth) + '@' + IntToStr(Round(GetScale * 1000)) + #1 + AText;
   if FFitCache.TryGetValue(LKey, Result) then
     Exit;
-  if FRender.MeasureText(AText, FFonts[AFont]).cx <= AWidth then
+  if TextWidth(AText, AFont) <= AWidth then
     Result := AText
   else
   begin
@@ -2961,7 +3288,7 @@ begin
     while LLow < LHigh do
     begin
       LMid := (LLow + LHigh + 1) div 2;
-      if FRender.MeasureText(TrimRight(Copy(AText, 1, LMid)) + #$2026, FFonts[AFont]).cx <= AWidth then
+      if TextWidth(TrimRight(Copy(AText, 1, LMid)) + #$2026, AFont) <= AWidth then
         LLow := LMid
       else
         LHigh := LMid - 1;
@@ -2974,6 +3301,37 @@ begin
   if FFitCache.Count > 4000 then
     FFitCache.Clear;
   FFitCache.Add(LKey, Result);
+end;
+
+function TACLFlowDiagram.TextWidth(const AText: string; AFont: TFontId): Single;
+var
+  LFont: TFontId;
+  LHeight: Integer;
+  LScale: Single;
+begin
+  // The text is drawn through the world transform, at the size of the screen. There the glyphs
+  // are not in proportion to their size at 96 dpi (hinting): a text that fits by the plain measure
+  // may be cut by the clip rectangle. So it is measured at both sizes and the wider one counts.
+  Result := FRender.MeasureText(AText, FFonts[AFont]).cx;
+  LScale := GetScale;
+  if Abs(LScale - 1) > 0.01 then
+  begin
+    if FScaledFontsScale <> LScale then
+    begin
+      for LFont := Low(TFontId) to High(TFontId) do
+      begin
+        FScaledFonts[LFont].Assign(FFonts[LFont]);
+        LHeight := Round(FFonts[LFont].Height * LScale);
+        if LHeight = 0 then
+          LHeight := -1;
+        FScaledFonts[LFont].Height := LHeight;
+      end;
+      FScaledFontsScale := LScale;
+    end;
+    Result := Max(Result, FRender.MeasureText(AText, FScaledFonts[AFont]).cx / LScale);
+  end;
+  // The rasterizer may still give a glyph one pixel more than the measure says.
+  Result := Result + 1 / LScale;
 end;
 
 function TACLFlowDiagram.WrapText(AField: TACLFlowField; AWidth: Integer): TACLFlowStringArray;
@@ -2992,7 +3350,7 @@ var
   end;
 
 begin
-  LKey := IntToStr(AWidth) + '|' + IntToStr(AField.MaxLines);
+  LKey := IntToStr(AWidth) + '|' + IntToStr(AField.MaxLines) + '|' + IntToStr(Round(GetScale * 1000));
   if (AField.ViewCacheKey = LKey) or (FRender = nil) then
     Exit(AField.ViewCache);
   SetLength(Result, 0);
@@ -3028,7 +3386,7 @@ begin
       Inc(LPos);
     if LLine = '' then
       LLine := LWord
-    else if FRender.MeasureText(LLine + ' ' + LWord, FFonts[fiText]).cx <= AWidth then
+    else if TextWidth(LLine + ' ' + LWord, fiText) <= AWidth then
       LLine := LLine + ' ' + LWord
     else
     begin
@@ -3193,13 +3551,13 @@ begin
       end;
       Inc(Y, LStep);
     end;
-    FRender.FillPath(LPath, FColors[ciGrid]);
+    FRender.FillPath(LPath, FColors[fciGrid]);
   finally
     LPath.Free;
   end;
 end;
 
-procedure TACLFlowDiagram.DrawGlyph(AKind: TACLFlowNodeKind; const R: TRectF; AColor: TAlphaColor);
+procedure acFlowDrawKindGlyph(ARender: TACL2DRender; AKind: TACLFlowNodeKind; const R: TRectF; AColor: TAlphaColor);
 var
   LUnit: Single;
 
@@ -3215,7 +3573,7 @@ var
 
   procedure Stroke(X1, Y1, X2, Y2: Single; AWidth: Single = 1.5);
   begin
-    FRender.Line(PX(X1), PY(Y1), PX(X2), PY(Y2), AColor, AWidth * LUnit);
+    ARender.Line(PX(X1), PY(Y1), PX(X2), PY(Y2), AColor, AWidth * LUnit);
   end;
 
   procedure Fill(const APoints: array of Single);
@@ -3224,14 +3582,14 @@ var
     LLast: Integer;
     I: Integer;
   begin
-    LPath := FRender.CreatePath;
+    LPath := ARender.CreatePath;
     try
       LPath.FigureStart;
       LLast := Length(APoints) div 2 - 1;
       for I := 0 to LLast - 1 do
         LPath.AddLine(PX(APoints[2 * I]), PY(APoints[2 * I + 1]), PX(APoints[2 * I + 2]), PY(APoints[2 * I + 3]));
       LPath.FigureClose;
-      FRender.FillPath(LPath, AColor);
+      ARender.FillPath(LPath, AColor);
     finally
       LPath.Free;
     end;
@@ -3241,17 +3599,17 @@ var
   var
     LPath: TACL2DRenderPath;
   begin
-    LPath := FRender.CreatePath;
+    LPath := ARender.CreatePath;
     try
       LPath.FigureStart;
       LPath.AddArc(PX(CX), PY(CY), RX * LUnit, RY * LUnit, AStart, ASweep);
       if AFill then
       begin
         LPath.FigureClose;
-        FRender.FillPath(LPath, AColor);
+        ARender.FillPath(LPath, AColor);
       end
       else
-        FRender.DrawPath(LPath, AColor, 1.4 * LUnit);
+        ARender.DrawPath(LPath, AColor, 1.4 * LUnit);
     finally
       LPath.Free;
     end;
@@ -3269,7 +3627,7 @@ begin
       Fill([6, 0, 7.6, 4.4, 12, 6, 7.6, 7.6, 6, 12, 4.4, 7.6, 0, 6, 4.4, 4.4]);
     fnkTool:
       begin
-        FRender.DrawEllipse(PX(3.4), PY(3.4), PX(8.6), PY(8.6), AColor, 1.5 * LUnit);
+        ARender.DrawEllipse(PX(3.4), PY(3.4), PX(8.6), PY(8.6), AColor, 1.5 * LUnit);
         for I := 0 to 5 do
         begin
           LAngle := I * Pi / 3;
@@ -3278,7 +3636,7 @@ begin
       end;
     fnkDataSource:
       begin
-        FRender.DrawEllipse(PX(1.5), PY(0.6), PX(10.5), PY(4.4), AColor, 1.4 * LUnit);
+        ARender.DrawEllipse(PX(1.5), PY(0.6), PX(10.5), PY(4.4), AColor, 1.4 * LUnit);
         Stroke(1.5, 2.5, 1.5, 9.5, 1.4);
         Stroke(10.5, 2.5, 10.5, 9.5, 1.4);
         Arc(6, 6, 4.5, 1.9, 0, 180, False);
@@ -3294,13 +3652,13 @@ begin
       end;
     fnkApproval:
       begin
-        FRender.FillEllipse(PX(3.4), PY(0.3), PX(8.6), PY(5.5), AColor);
+        ARender.FillEllipse(PX(3.4), PY(0.3), PX(8.6), PY(5.5), AColor);
         Arc(6, 12, 5.2, 5.4, 180, 180, True);
       end;
     fnkGroup:
       begin
-        FRender.DrawRectangle(PX(0.7), PY(0.7), PX(8), PY(8), AColor, 1.4 * LUnit);
-        FRender.DrawRectangle(PX(4), PY(4), PX(11.3), PY(11.3), AColor, 1.4 * LUnit);
+        ARender.DrawRectangle(PX(0.7), PY(0.7), PX(8), PY(8), AColor, 1.4 * LUnit);
+        ARender.DrawRectangle(PX(4), PY(4), PX(11.3), PY(11.3), AColor, 1.4 * LUnit);
       end;
   else
     Stroke(0, 6, 8, 6);
@@ -3342,7 +3700,7 @@ procedure TACLFlowDiagram.DrawNode(ANode: TACLFlowNode);
     LMark: TAlphaColor;
   begin
     LColor := StateColor(AState);
-    LMark := FColors[ciCard];
+    LMark := FColors[fciCard];
     case AState of
       fnsRunning:
         DrawSpinner(C, Radius - 1, LColor);
@@ -3396,7 +3754,7 @@ begin
   LBounds := ANode.Bounds;
   LBoundsF := RectFOf(LBounds);
   LAccent := KindColor(ANode.Kind);
-  LCard := FColors[ciCard];
+  LCard := FColors[fciCard];
   LCompact := IsCompact;
   LHeader := ANode.HeaderHeight;
   LHot := (FHot.Node = ANode) and (FHot.Kind <> fhPort) and (FDragMode = dmNone);
@@ -3434,30 +3792,30 @@ begin
   FillRound(LRectF, 5, LAccent);
   LRectF.Inflate(-4, -4);
   if acFlowContrast(LCard, LAccent) >= 2.2 then
-    DrawGlyph(ANode.Kind, LRectF, LCard)
+    acFlowDrawKindGlyph(FRender, ANode.Kind, LRectF, LCard)
   else
-    DrawGlyph(ANode.Kind, LRectF, FColors[ciText]);
+    acFlowDrawKindGlyph(FRender, ANode.Kind, LRectF, FColors[fciText]);
 
   // Buttons: collapse chevron, then the menu.
   LRect := NodeButtonRect(ANode, 0);
   if LHot and (FHot.Kind = fhNodeCollapse) then
-    FillRound(RectFOf(LRect), 4, WithAlpha(FColors[ciText], 36));
+    FillRound(RectFOf(LRect), 4, WithAlpha(FColors[fciText], 36));
   if ANode.Collapsed then
   begin
-    FRender.Line(LRect.Left + 6, LRect.Top + 8, LRect.Left + 10, LRect.Top + 12, FColors[ciMuted], 1.6);
-    FRender.Line(LRect.Left + 10, LRect.Top + 12, LRect.Left + 14, LRect.Top + 8, FColors[ciMuted], 1.6);
+    FRender.Line(LRect.Left + 6, LRect.Top + 8, LRect.Left + 10, LRect.Top + 12, FColors[fciMuted], 1.6);
+    FRender.Line(LRect.Left + 10, LRect.Top + 12, LRect.Left + 14, LRect.Top + 8, FColors[fciMuted], 1.6);
   end
   else
   begin
-    FRender.Line(LRect.Left + 6, LRect.Top + 12, LRect.Left + 10, LRect.Top + 8, FColors[ciMuted], 1.6);
-    FRender.Line(LRect.Left + 10, LRect.Top + 8, LRect.Left + 14, LRect.Top + 12, FColors[ciMuted], 1.6);
+    FRender.Line(LRect.Left + 6, LRect.Top + 12, LRect.Left + 10, LRect.Top + 8, FColors[fciMuted], 1.6);
+    FRender.Line(LRect.Left + 10, LRect.Top + 8, LRect.Left + 14, LRect.Top + 12, FColors[fciMuted], 1.6);
   end;
   LRect := NodeButtonRect(ANode, 1);
   if LHot and (FHot.Kind = fhNodeMenu) then
-    FillRound(RectFOf(LRect), 4, WithAlpha(FColors[ciText], 36));
-  FRender.FillEllipse(LRect.Left + 3.6, LRect.Top + 8.6, LRect.Left + 6.4, LRect.Top + 11.4, FColors[ciMuted]);
-  FRender.FillEllipse(LRect.Left + 8.6, LRect.Top + 8.6, LRect.Left + 11.4, LRect.Top + 11.4, FColors[ciMuted]);
-  FRender.FillEllipse(LRect.Left + 13.6, LRect.Top + 8.6, LRect.Left + 16.4, LRect.Top + 11.4, FColors[ciMuted]);
+    FillRound(RectFOf(LRect), 4, WithAlpha(FColors[fciText], 36));
+  FRender.FillEllipse(LRect.Left + 3.6, LRect.Top + 8.6, LRect.Left + 6.4, LRect.Top + 11.4, FColors[fciMuted]);
+  FRender.FillEllipse(LRect.Left + 8.6, LRect.Top + 8.6, LRect.Left + 11.4, LRect.Top + 11.4, FColors[fciMuted]);
+  FRender.FillEllipse(LRect.Left + 13.6, LRect.Top + 8.6, LRect.Left + 16.4, LRect.Top + 11.4, FColors[fciMuted]);
   LRight := LRect.Left - 4;
 
   // Status badge and the application's badge.
@@ -3472,16 +3830,16 @@ begin
     LRect := Rect(LRight - LBadgeWidth, LBounds.Top + 10, LRight, LBounds.Top + 26);
     FillRound(RectFOf(LRect), 8, acFlowBlend(LAccent, LCard, 120));
     LRect.Inflate(-5, 0);
-    DrawText(ANode.Badge, LRect, FColors[ciText], fiSmallBold, taCenter);
+    DrawText(ANode.Badge, LRect, FColors[fciText], fiSmallBold, taCenter);
     Dec(LRight, LBadgeWidth + 4);
   end;
 
   if not ((FEditKind = ekTitle) and (FEditNode = ANode)) then
     DrawText(ANode.Title, Rect(LBounds.Left + 38, LBounds.Top + 8, LRight, LBounds.Top + 28),
-      FColors[ciText], fiBold);
+      FColors[fciText], fiBold);
   if (ANode.Subtitle <> '') and not ANode.Collapsed and not LCompact then
     DrawText(ANode.Subtitle, Rect(LBounds.Left + 38, LBounds.Top + 27, LBounds.Right - 10,
-      LBounds.Top + 27 + acFlowSubtitleHeight + 2), FColors[ciMuted], fiSmall);
+      LBounds.Top + 27 + acFlowSubtitleHeight + 2), FColors[fciMuted], fiSmall);
 
   if not ANode.Collapsed then
   begin
@@ -3494,7 +3852,7 @@ begin
           LRect := OffsetRectOf(LField.ViewRect, ANode);
           FillRound(TRectF.Create(LRect.Left + 12, LRect.Top + 5,
             LRect.Left + 12 + (LRect.Width - 24) * (0.45 + 0.1 * (LField.Id.Length mod 5)),
-            Min(LRect.Top + 17, LRect.Bottom - 4)), 4, FColors[ciInput]);
+            Min(LRect.Top + 17, LRect.Bottom - 4)), 4, FColors[fciInput]);
         end;
     end
     else
@@ -3504,7 +3862,7 @@ begin
     if ANode.HasFooter then
     begin
       LFooter := Rect(LBounds.Left, LBounds.Bottom - acFlowFooterHeight, LBounds.Right, LBounds.Bottom);
-      FRender.Line(LFooter.Left + 1, LFooter.Top, LFooter.Right - 1, LFooter.Top, WithAlpha(FColors[ciBorder], 150), 1);
+      FRender.Line(LFooter.Left + 1, LFooter.Top, LFooter.Right - 1, LFooter.Top, WithAlpha(FColors[fciBorder], 150), 1);
       if not LCompact then
       begin
         LRect := Rect(LFooter.Left + acFlowPadding, LFooter.Top + 1, LFooter.Right - acFlowPadding, LFooter.Bottom - 1);
@@ -3525,7 +3883,7 @@ begin
         begin
           LBadgeWidth := Min(HandlerMeasureText(LText, False) + 4, LRect.Width * 2 div 3);
           DrawText(LText, Rect(LRect.Right - LBadgeWidth, LRect.Top, LRect.Right, LRect.Bottom),
-            FColors[ciMuted], fiSmall, taRightJustify);
+            FColors[fciMuted], fiSmall, taRightJustify);
           Dec(LRect.Right, LBadgeWidth + 6);
         end;
         if ANode.State <> fnsIdle then
@@ -3533,14 +3891,14 @@ begin
           LText := ANode.StatusText;
           if LText = '' then
             LText := acFlowNodeStateNames[ANode.State];
-          DrawText(LText, LRect, FColors[ciText], fiSmall);
+          DrawText(LText, LRect, FColors[fciText], fiSmall);
         end;
       end;
     end;
   end;
 
   // Border: selection first, then the run state, then hover.
-  LBorder := FColors[ciBorder];
+  LBorder := FColors[fciBorder];
   LBorderWidth := 1;
   case ANode.State of
     fnsFailed, fnsRunning, fnsWaiting:
@@ -3550,19 +3908,19 @@ begin
       end;
   else
     if LHot then
-      LBorder := acFlowBlend(FColors[ciText], LCard, 130);
+      LBorder := acFlowBlend(FColors[fciText], LCard, 130);
   end;
   StrokeRound(LBoundsF, CardRadius, LBorder, LBorderWidth);
   if ANode.Selected then
   begin
     LRectF := LBoundsF;
     LRectF.Inflate(2, 2);
-    StrokeRound(LRectF, CardRadius + 2, FColors[ciAccent], 2);
+    StrokeRound(LRectF, CardRadius + 2, FColors[fciAccent], 2);
     LRectF.Inflate(2.5, 2.5);
-    StrokeRound(LRectF, CardRadius + 4.5, WithAlpha(FColors[ciAccent], 60), 3);
+    StrokeRound(LRectF, CardRadius + 4.5, WithAlpha(FColors[fciAccent], 60), 3);
   end;
   if not ANode.Enabled then
-    FillRound(LBoundsF, CardRadius, WithAlpha(FColors[ciCanvas], 150));
+    FillRound(LBoundsF, CardRadius, WithAlpha(FColors[fciCanvas], 150));
 
   DrawNodePorts(ANode, LAccent);
 end;
@@ -3574,7 +3932,7 @@ var
 
   procedure Box(const R: TRect);
   begin
-    FillRound(RectFOf(R), 4, FColors[ciInput]);
+    FillRound(RectFOf(R), 4, FColors[fciInput]);
     if LHot then
       StrokeRound(RectFOf(R), 4, WithAlpha(AAccent, 200), 1);
   end;
@@ -3588,7 +3946,7 @@ var
   LText: string;
   I: Integer;
 begin
-  LCard := FColors[ciCard];
+  LCard := FColors[fciCard];
   LRow := OffsetRectOf(AField.ViewRect, ANode);
   LValue := OffsetRectOf(AField.ValueRect, ANode);
   LHot := (FHot.Field = AField) and (FHot.Kind = fhField) and AField.IsEditable and
@@ -3600,44 +3958,44 @@ begin
 
   case AField.Kind of
     ffkSeparator:
-      FRender.Line(LValue.Left, LValue.Top, LValue.Right, LValue.Top, WithAlpha(FColors[ciBorder], 170), 1);
+      FRender.Line(LValue.Left, LValue.Top, LValue.Right, LValue.Top, WithAlpha(FColors[fciBorder], 170), 1);
 
     ffkSection:
       begin
         LText := UpperCase(AField.Caption);
-        DrawText(LText, LValue, FColors[ciMuted], fiSmallBold);
+        DrawText(LText, LValue, FColors[fciMuted], fiSmallBold);
         I := Min(HandlerMeasureText(LText, True) + 8, LValue.Width);
         if I < LValue.Width then
-          FRender.Line(LValue.Left + I, LMid, LValue.Right, LMid, WithAlpha(FColors[ciBorder], 170), 1);
+          FRender.Line(LValue.Left + I, LMid, LValue.Right, LMid, WithAlpha(FColors[fciBorder], 170), 1);
       end;
 
     ffkText:
       begin
-        DrawText(AField.Caption, LCaption, FColors[ciMuted], fiSmall);
-        DrawText(AField.Value, LValue, FColors[ciText], fiText);
+        DrawText(AField.Caption, LCaption, FColors[fciMuted], fiSmall);
+        DrawText(AField.Value, LValue, FColors[fciText], fiText);
       end;
 
     ffkEdit, ffkKeyValue, ffkChoice:
       begin
-        DrawText(AField.Caption, LCaption, FColors[ciMuted], fiSmall);
+        DrawText(AField.Caption, LCaption, FColors[fciMuted], fiSmall);
         Box(LValue);
         LRect := LValue;
         LRect.Inflate(-6, 0);
         if AField.Kind = ffkChoice then
         begin
-          FRender.Line(LValue.Right - 14, LMid - 2, LValue.Right - 10, LMid + 2, FColors[ciMuted], 1.5);
-          FRender.Line(LValue.Right - 10, LMid + 2, LValue.Right - 6, LMid - 2, FColors[ciMuted], 1.5);
+          FRender.Line(LValue.Right - 14, LMid - 2, LValue.Right - 10, LMid + 2, FColors[fciMuted], 1.5);
+          FRender.Line(LValue.Right - 10, LMid + 2, LValue.Right - 6, LMid - 2, FColors[fciMuted], 1.5);
           Dec(LRect.Right, 12);
         end;
         if AField.Value <> '' then
-          DrawText(AField.Value, LRect, FColors[ciText], fiText)
+          DrawText(AField.Value, LRect, FColors[fciText], fiText)
         else
-          DrawText(#$2014, LRect, FColors[ciMuted], fiText);
+          DrawText(#$2014, LRect, FColors[fciMuted], fiText);
       end;
 
     ffkNumber:
       begin
-        DrawText(AField.Caption, LCaption, FColors[ciMuted], fiSmall);
+        DrawText(AField.Caption, LCaption, FColors[fciMuted], fiSmall);
         if AField.Slider then
         begin
           LRect := OffsetRectOf(SliderRect(AField), ANode);
@@ -3647,19 +4005,19 @@ begin
             LPos := 0;
           LPos := LRect.Left + LRect.Width * LPos;
           FillRound(TRectF.Create(LRect.Left, LMid - 2, LRect.Right, LMid + 2), 2,
-            acFlowBlend(FColors[ciText], LCard, 50));
+            acFlowBlend(FColors[fciText], LCard, 50));
           FillRound(TRectF.Create(LRect.Left, LMid - 2, LPos, LMid + 2), 2, AAccent);
           FRender.FillEllipse(LPos - 6, LMid - 6, LPos + 6, LMid + 6, AAccent);
           FRender.FillEllipse(LPos - 3.5, LMid - 3.5, LPos + 3.5, LMid + 3.5, LCard);
           DrawText(AField.DisplayValue, Rect(LValue.Right - 42, LValue.Top, LValue.Right, LValue.Bottom),
-            FColors[ciText], fiText, taRightJustify);
+            FColors[fciText], fiText, taRightJustify);
         end
         else
         begin
           Box(LValue);
           LRect := LValue;
           LRect.Inflate(-6, 0);
-          DrawText(AField.DisplayValue, LRect, FColors[ciText], fiText);
+          DrawText(AField.DisplayValue, LRect, FColors[fciText], fiText);
         end;
       end;
 
@@ -3667,7 +4025,7 @@ begin
       begin
         LSwitch := Rect(LValue.Right - 30, LMid - 8, LValue.Right, LMid + 8);
         LCaption.Right := LSwitch.Left - 6;
-        DrawText(AField.Caption, LCaption, FColors[ciMuted], fiSmall);
+        DrawText(AField.Caption, LCaption, FColors[fciMuted], fiSmall);
         if AField.AsBoolean then
         begin
           FillRound(RectFOf(LSwitch), 8, AAccent);
@@ -3675,29 +4033,29 @@ begin
         end
         else
         begin
-          FillRound(RectFOf(LSwitch), 8, acFlowBlend(FColors[ciText], LCard, 70));
+          FillRound(RectFOf(LSwitch), 8, acFlowBlend(FColors[fciText], LCard, 70));
           FRender.FillEllipse(LSwitch.Left + 2, LSwitch.Top + 2, LSwitch.Left + 14, LSwitch.Bottom - 2, LCard);
         end;
         if LHot then
-          StrokeRound(RectFOf(LSwitch), 8, FColors[ciText], 1);
+          StrokeRound(RectFOf(LSwitch), 8, FColors[fciText], 1);
       end;
 
     ffkMemo:
       begin
         DrawText(AField.Caption, Rect(LRow.Left + acFlowPadding, LRow.Top, LRow.Right - acFlowPadding,
-          LRow.Top + acFlowTextLineHeight + 2), FColors[ciMuted], fiSmall);
+          LRow.Top + acFlowTextLineHeight + 2), FColors[fciMuted], fiSmall);
         Box(LValue);
         LLines := WrapText(AField, LValue.Width - 12);
         for I := 0 to High(LLines) do
           DrawText(LLines[I], Rect(LValue.Left + 6, LValue.Top + 4 + I * acFlowTextLineHeight,
-            LValue.Right - 6, LValue.Top + 4 + (I + 1) * acFlowTextLineHeight), FColors[ciText], fiText, taLeftJustify, False);
+            LValue.Right - 6, LValue.Top + 4 + (I + 1) * acFlowTextLineHeight), FColors[fciText], fiText, taLeftJustify, False);
       end;
 
     ffkTags:
       begin
         LTags := AField.Tags;
         DrawText(AField.Caption, Rect(LRow.Left + acFlowPadding, LRow.Top + 2, LRow.Right - acFlowPadding,
-          LRow.Top + acFlowTextLineHeight + 4), FColors[ciMuted], fiSmall);
+          LRow.Top + acFlowTextLineHeight + 4), FColors[fciMuted], fiSmall);
         for I := 0 to Min(High(LTags), High(AField.ViewChips)) do
         begin
           LRect := OffsetRectOf(AField.ViewChips[I], ANode);
@@ -3707,12 +4065,12 @@ begin
           if LHot then
           begin
             // A click removes the tag: the cross says so.
-            FRender.Line(LRect.Right - 12, LRect.Top + 7, LRect.Right - 6, LRect.Top + 13, FColors[ciText], 1.4);
-            FRender.Line(LRect.Right - 6, LRect.Top + 7, LRect.Right - 12, LRect.Top + 13, FColors[ciText], 1.4);
-            DrawText(LTags[I], Rect(LRect.Left + 8, LRect.Top, LRect.Right - 14, LRect.Bottom), FColors[ciText], fiSmall);
+            FRender.Line(LRect.Right - 12, LRect.Top + 7, LRect.Right - 6, LRect.Top + 13, FColors[fciText], 1.4);
+            FRender.Line(LRect.Right - 6, LRect.Top + 7, LRect.Right - 12, LRect.Top + 13, FColors[fciText], 1.4);
+            DrawText(LTags[I], Rect(LRect.Left + 8, LRect.Top, LRect.Right - 14, LRect.Bottom), FColors[fciText], fiSmall);
           end
           else
-            DrawText(LTags[I], Rect(LRect.Left + 8, LRect.Top, LRect.Right - 6, LRect.Bottom), FColors[ciText], fiSmall);
+            DrawText(LTags[I], Rect(LRect.Left + 8, LRect.Top, LRect.Right - 6, LRect.Bottom), FColors[fciText], fiSmall);
         end;
         if not AField.ViewChipAdd.IsEmpty and not ((FEditKind = ekTagAdd) and (FEditField = AField)) then
         begin
@@ -3720,11 +4078,11 @@ begin
           LHot := (FHot.Field = AField) and (FHot.Kind = fhFieldChipAdd) and not FReadOnly;
           if LHot then
             FillRound(RectFOf(LRect), 10, acFlowBlend(AAccent, LCard, 90));
-          StrokeRound(RectFOf(LRect), 10, FColors[ciMuted], 1);
+          StrokeRound(RectFOf(LRect), 10, FColors[fciMuted], 1);
           LMid := (LRect.Top + LRect.Bottom) div 2;
-          FRender.Line(LRect.Left + 6, LMid, LRect.Right - 6, LMid, FColors[ciMuted], 1.5);
+          FRender.Line(LRect.Left + 6, LMid, LRect.Right - 6, LMid, FColors[fciMuted], 1.5);
           FRender.Line((LRect.Left + LRect.Right) / 2, LRect.Top + 6, (LRect.Left + LRect.Right) / 2,
-            LRect.Bottom - 6, FColors[ciMuted], 1.5);
+            LRect.Bottom - 6, FColors[fciMuted], 1.5);
         end;
       end;
   end;
@@ -3755,12 +4113,12 @@ begin
       begin
         LHot := True;
         if LCandidate then
-          LColor := FColors[ciDone]
+          LColor := FColors[fciDone]
         else
-          LColor := FColors[ciFailed];
+          LColor := FColors[fciFailed];
       end
       else if not LCandidate then
-        LColor := acFlowBlend(AAccent, FColors[ciCard], 90);
+        LColor := acFlowBlend(AAccent, FColors[fciCard], 90);
     end;
     if LHot or LCandidate then
     begin
@@ -3768,7 +4126,7 @@ begin
       FRender.FillEllipse(LPoint.X - LRadius - 4, LPoint.Y - LRadius - 4,
         LPoint.X + LRadius + 4, LPoint.Y + LRadius + 4, WithAlpha(LColor, IfThen(LHot, 80, 40)));
     end;
-    FRender.FillEllipse(LPoint.X - LRadius, LPoint.Y - LRadius, LPoint.X + LRadius, LPoint.Y + LRadius, FColors[ciCard]);
+    FRender.FillEllipse(LPoint.X - LRadius, LPoint.Y - LRadius, LPoint.X + LRadius, LPoint.Y + LRadius, FColors[fciCard]);
     if LHot or (LPort.LinkCount > 0) then
       FRender.FillEllipse(LPoint.X - LRadius + 2.6, LPoint.Y - LRadius + 2.6,
         LPoint.X + LRadius - 2.6, LPoint.Y + LRadius - 2.6, LColor);
@@ -3779,10 +4137,10 @@ begin
     begin
       if LPort.Kind = fpkInput then
         DrawText(LPort.Caption, Rect(ANode.Left + acFlowPadding, Round(LPoint.Y) - 10,
-          ANode.Left + ANode.Width div 2 - 4, Round(LPoint.Y) + 10), FColors[ciText], fiSmall)
+          ANode.Left + ANode.Width div 2 - 4, Round(LPoint.Y) + 10), FColors[fciText], fiSmall)
       else
         DrawText(LPort.Caption, Rect(ANode.Left + ANode.Width div 2 + 4, Round(LPoint.Y) - 10,
-          ANode.Left + ANode.Width - acFlowPadding, Round(LPoint.Y) + 10), FColors[ciText], fiSmall, taRightJustify);
+          ANode.Left + ANode.Width - acFlowPadding, Round(LPoint.Y) + 10), FColors[fciText], fiSmall, taRightJustify);
     end;
   end;
 end;
@@ -3820,7 +4178,7 @@ begin
     if Valid(LStyle.Color) then
       Result[0] := LStyle.Color
     else
-      Result[0] := FColors[ciLink];
+      Result[0] := FColors[fciLink];
   end;
 end;
 
@@ -3883,7 +4241,7 @@ var
     LColor := LFull;
     LWidth := AWidth;
     if ADim < 255 then
-      LColor := acFlowBlend(LColor, FColors[ciCanvas], ADim);
+      LColor := acFlowBlend(LColor, FColors[fciCanvas], ADim);
     if ABandLength > 0 then
     begin
       LDist := Abs(LMid - ABandPos);
@@ -4061,7 +4419,7 @@ begin
     LWidth := LWidth + 1;
   if LStyle.Opacity < 255 then
     for I := 0 to High(LStops) do
-      LStops[I] := acFlowBlend(LStops[I], FColors[ciCanvas], EnsureRange(LStyle.Opacity, 0, 255));
+      LStops[I] := acFlowBlend(LStops[I], FColors[fciCanvas], EnsureRange(LStyle.Opacity, 0, 255));
 
   LFrom := acFlowPortRadius;
   LTo := LLength - acFlowPortRadius - 1;
@@ -4069,7 +4427,7 @@ begin
     LTo := LTo - (8 + LWidth) * 0.7;
   LReveal := 1;
   if ALink.RevealStart <> 0 then
-    LReveal := acFlowEase(feOutCubic, (LNow - ALink.RevealStart) / RevealDuration);
+    LReveal := acFlowEase(feOutCubic, (LNow - ALink.RevealStart) / FRevealDuration);
   LTo := LFrom + (LTo - LFrom) * LReveal;
   if LTo <= LFrom then
     Exit;
@@ -4082,7 +4440,7 @@ begin
   SetLength(LUnder, 1);
   if ALink.Selected then
   begin
-    LUnder[0] := acFlowBlend(FColors[ciAccent], FColors[ciCanvas], 130);
+    LUnder[0] := acFlowBlend(FColors[fciAccent], FColors[fciCanvas], 130);
     DrawLinkStroke(ALink.Points, ALink.Lengths, LUnder, LWidth + 6, LFrom, LTo, 0, 0, 0, 0, 0, TAlphaColor.None, 255);
   end;
   if LStyle.Glow then
@@ -4097,14 +4455,15 @@ begin
   LBand := 0;
   LBandPos := 0;
   LDim := 255;
+  // Dashes are a look as much as a motion: with the animations off they stay, and stand still.
+  if LStyle.Animation = flaDashes then
+  begin
+    if LDash <= 0 then
+      LDash := 8;
+    LGap := Max(LGap, 5);
+    LPhase := ALink.Phase;
+  end;
   case LAnimation of
-    flaDashes:
-      begin
-        if LDash <= 0 then
-          LDash := 8;
-        LGap := Max(LGap, 5);
-        LPhase := ALink.Phase;
-      end;
     flaGradient:
       begin
         // The path is dimmed, so that the band that travels along it stands out.
@@ -4122,7 +4481,7 @@ begin
   begin
     LColor := LStops[High(LStops)];
     if LDim < 255 then
-      LColor := acFlowBlend(LColor, FColors[ciCanvas], LDim);
+      LColor := acFlowBlend(LColor, FColors[fciCanvas], LDim);
     DrawArrow(ALink, LColor, LWidth);
   end;
 
@@ -4185,9 +4544,9 @@ begin
   LRect := Rect(Round(LPoint.X) - LWidth div 2, Round(LPoint.Y) - 9,
     Round(LPoint.X) - LWidth div 2 + LWidth, Round(LPoint.Y) + 9);
   LStops := LinkStops(ALink);
-  FillRound(RectFOf(LRect), 9, FColors[ciCard]);
+  FillRound(RectFOf(LRect), 9, FColors[fciCard]);
   StrokeRound(RectFOf(LRect), 9, acFlowGradient(LStops, 0.5), 1);
-  DrawText(ALink.Caption, LRect, FColors[ciText], fiSmall, taCenter, False);
+  DrawText(ALink.Caption, LRect, FColors[fciText], fiSmall, taCenter, False);
 end;
 
 procedure TACLFlowDiagram.DrawDragLink;
@@ -4230,11 +4589,11 @@ begin
   end;
   SetLength(LColor, 1);
   if FLinkTarget = nil then
-    LColor[0] := FColors[ciAccent]
+    LColor[0] := FColors[fciAccent]
   else if FLinkTargetValid then
-    LColor[0] := FColors[ciDone]
+    LColor[0] := FColors[fciDone]
   else
-    LColor[0] := FColors[ciFailed];
+    LColor[0] := FColors[fciFailed];
   DrawLinkStroke(LPoints, LLengths, LColor, 2, 0, LLengths[Steps], 7, 5, 0, 0, 0, TAlphaColor.None, 255);
   FRender.FillEllipse(FLinkPos.X - 4, FLinkPos.Y - 4, FLinkPos.X + 4, FLinkPos.Y + 4, LColor[0]);
 end;
@@ -4245,7 +4604,7 @@ var
   T: Single;
   I: Integer;
 begin
-  T := 1 - EnsureRange((acFlowTicks - ALink.Start) / FadeDuration, 0, 1);
+  T := 1 - EnsureRange((acFlowTicks - ALink.Start) / FFadeDuration, 0, 1);
   SetLength(LLengths, Length(ALink.Points));
   for I := 1 to High(LLengths) do
     LLengths[I] := LLengths[I - 1] + ALink.Points[I].Distance(ALink.Points[I - 1]);
@@ -4266,8 +4625,8 @@ var
   LClipData: TACL2DRenderRawData;
 begin
   LMap := MinimapRect;
-  FillRound(RectFOf(LMap), 6, FColors[ciCard]);
-  StrokeRound(RectFOf(LMap), 6, FColors[ciBorder], 1);
+  FillRound(RectFOf(LMap), 6, FColors[fciCard]);
+  StrokeRound(RectFOf(LMap), 6, FColors[fciBorder], 1);
   MinimapWorld(LScale, LOffset);
   if not FRender.Clip(LMap, LClipData) then
     Exit;
@@ -4277,7 +4636,7 @@ begin
       LSource := LLink.Source.Position;
       LTarget := LLink.Target.Position;
       FRender.Line(LSource.X * LScale + LOffset.X, LSource.Y * LScale + LOffset.Y,
-        LTarget.X * LScale + LOffset.X, LTarget.Y * LScale + LOffset.Y, WithAlpha(FColors[ciLink], 150), 1);
+        LTarget.X * LScale + LOffset.X, LTarget.Y * LScale + LOffset.Y, WithAlpha(FColors[fciLink], 150), 1);
     end;
     for LNode in FData.Nodes do
     begin
@@ -4290,13 +4649,13 @@ begin
         LRect.Right * LScale + LOffset.X, LRect.Bottom * LScale + LOffset.Y, LColor);
       if LNode.Selected then
         FRender.DrawRectangle(LRect.Left * LScale + LOffset.X - 1, LRect.Top * LScale + LOffset.Y - 1,
-          LRect.Right * LScale + LOffset.X + 1, LRect.Bottom * LScale + LOffset.Y + 1, FColors[ciText], 1);
+          LRect.Right * LScale + LOffset.X + 1, LRect.Bottom * LScale + LOffset.Y + 1, FColors[fciText], 1);
     end;
     LRect := ViewWorldRect;
     FRender.FillRectangle(LRect.Left * LScale + LOffset.X, LRect.Top * LScale + LOffset.Y,
-      LRect.Right * LScale + LOffset.X, LRect.Bottom * LScale + LOffset.Y, WithAlpha(FColors[ciAccent], 34));
+      LRect.Right * LScale + LOffset.X, LRect.Bottom * LScale + LOffset.Y, WithAlpha(FColors[fciAccent], 34));
     FRender.DrawRectangle(LRect.Left * LScale + LOffset.X, LRect.Top * LScale + LOffset.Y,
-      LRect.Right * LScale + LOffset.X, LRect.Bottom * LScale + LOffset.Y, FColors[ciAccent], 1.5);
+      LRect.Right * LScale + LOffset.X, LRect.Bottom * LScale + LOffset.Y, FColors[fciAccent], 1.5);
   finally
     FRender.ClipRestore(LClipData);
   end;
