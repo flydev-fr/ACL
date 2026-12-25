@@ -101,6 +101,7 @@ type
     FBrush: TGtk4Brush;
     FCairo: Pcairo_t;
     FClip: Pcairo_region_t;
+    FPaintClip: Pcairo_region_t;
     FDefaultBitmap: TGtk4Bitmap;
     FFont: TGtk4Font;
     FLayout: PPangoLayout;
@@ -142,6 +143,7 @@ type
     procedure FillRegion(ARegion: Pcairo_region_t; ABrush: TGtk4Brush);
     procedure FrameRect(const ARect: TRect; ABrush: TGtk4Brush);
     function GetClipBox(out ARect: TRect): Integer;
+    procedure SetPaintClip(ARegion: Pcairo_region_t);
     function GetPixel(X, Y: Integer): TColorRef;
     procedure LineTo(X, Y: Integer);
     procedure MoveTo(X, Y: Integer);
@@ -694,6 +696,8 @@ begin
   ReleaseCairo;
   if FClip <> nil then
     cairo_region_destroy(FClip);
+  if FPaintClip <> nil then
+    cairo_region_destroy(FPaintClip);
   FPen.Deselect;
   FBrush.Deselect;
   FFont.Deselect;
@@ -766,21 +770,45 @@ var
   LRect: cairo_rectangle_int_t;
 begin
   cairo_reset_clip(FCairo);
-  if FClip = nil then
+  if (FClip = nil) and (FPaintClip = nil) then
     Exit;
   cairo_set_matrix(FCairo, @FBaseMatrix);
-  cairo_new_path(FCairo);
-  LCount := cairo_region_num_rectangles(FClip);
-  if LCount = 0 then
-    cairo_rectangle(FCairo, 0, 0, 0, 0)
-  else
-    for I := 0 to LCount - 1 do
+  if FPaintClip <> nil then
+  begin
+    cairo_new_path(FCairo);
+    for I := 0 to cairo_region_num_rectangles(FPaintClip) - 1 do
     begin
-      cairo_region_get_rectangle(FClip, I, @LRect);
+      cairo_region_get_rectangle(FPaintClip, I, @LRect);
       cairo_rectangle(FCairo, LRect.x, LRect.y, LRect.width, LRect.height);
     end;
-  cairo_clip(FCairo);
+    cairo_clip(FCairo);
+  end;
+  if FClip <> nil then
+  begin
+    cairo_new_path(FCairo);
+    LCount := cairo_region_num_rectangles(FClip);
+    if LCount = 0 then
+      cairo_rectangle(FCairo, 0, 0, 0, 0)
+    else
+      for I := 0 to LCount - 1 do
+      begin
+        cairo_region_get_rectangle(FClip, I, @LRect);
+        cairo_rectangle(FCairo, LRect.x, LRect.y, LRect.width, LRect.height);
+      end;
+    cairo_clip(FCairo);
+  end;
   ApplyTransform;
+end;
+
+procedure TGtk4DeviceContext.SetPaintClip(ARegion: Pcairo_region_t);
+begin
+  if FPaintClip <> nil then
+    cairo_region_destroy(FPaintClip);
+  if ARegion <> nil then
+    FPaintClip := cairo_region_copy(ARegion)
+  else
+    FPaintClip := nil;
+  ApplyClip;
 end;
 
 procedure TGtk4DeviceContext.ClipChanged;
@@ -794,6 +822,8 @@ var
 begin
   if FClip <> nil then
     Result := cairo_region_copy(FClip)
+  else if FPaintClip <> nil then
+    Result := cairo_region_copy(FPaintClip)
   else
   begin
     if IsRectEmpty(FBounds) then
@@ -867,6 +897,25 @@ begin
     cairo_region_get_extents(FClip, @LRect);
     ARect := Rect(LRect.x, LRect.y, LRect.x + LRect.width, LRect.y + LRect.height);
     Result := RegionKind(FClip);
+    if FPaintClip <> nil then
+    begin
+      cairo_region_get_extents(FPaintClip, @LRect);
+      ARect.Left := Max(ARect.Left, LRect.x);
+      ARect.Top := Max(ARect.Top, LRect.y);
+      ARect.Right := Min(ARect.Right, LRect.x + LRect.width);
+      ARect.Bottom := Min(ARect.Bottom, LRect.y + LRect.height);
+      if (ARect.Right <= ARect.Left) or (ARect.Bottom <= ARect.Top) then
+      begin
+        ARect := Rect(0, 0, 0, 0);
+        Result := NULLREGION;
+      end;
+    end;
+  end
+  else if FPaintClip <> nil then
+  begin
+    cairo_region_get_extents(FPaintClip, @LRect);
+    ARect := Rect(LRect.x, LRect.y, LRect.x + LRect.width, LRect.y + LRect.height);
+    Result := RegionKind(FPaintClip);
   end
   else
   begin

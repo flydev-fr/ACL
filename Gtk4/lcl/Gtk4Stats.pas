@@ -9,7 +9,7 @@ uses
 
 type
   TGtk4Counter = (gcFrames, gcPaints, gcPixels, gcInvalidates, gcLayouts, gcSurfaces, gcSurfacePixels, gcContexts,
-    gcMotionIn, gcMotionOut, gcEvents, gcTimers, gcCaptures, gcBlits);
+    gcMotionIn, gcMotionOut, gcEvents, gcTimers, gcCaptures, gcBlits, gcPartial, gcTiles);
   TGtk4Clock = (gkHandler, gkSnapshot, gkFrame, gkEvent, gkTimer);
 
 var
@@ -25,7 +25,7 @@ implementation
 
 const
   CounterNames: array[TGtk4Counter] of string = ('frames', 'paints', 'px', 'inval', 'layouts', 'surf', 'surfpx', 'dc',
-    'motion_in', 'motion_out', 'events', 'timers', 'captures', 'blits');
+    'motion_in', 'motion_out', 'events', 'timers', 'captures', 'blits', 'partial', 'tiles');
   ClockNames: array[TGtk4Clock] of string = ('handler_us', 'snapshot_us', 'frame_us', 'event_us', 'timer_us');
 
 var
