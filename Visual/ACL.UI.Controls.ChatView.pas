@@ -3819,15 +3819,15 @@ begin
     LColor := FColors[ccText]
   else
     LColor := FColors[ccMuted];
-  LSize := Scale(7);
+  LSize := Scale(8);
   LOffset := Scale(3);
   LRect.Left := R.CenterPoint.X - (LSize + LOffset) div 2;
   LRect.Top := R.CenterPoint.Y - (LSize + LOffset) div 2;
   LRect.Right := LRect.Left + LSize;
   LRect.Bottom := LRect.Top + LSize;
-  DrawRoundRect(LRect, Scale(2), TAlphaColor.None, LColor);
+  DrawRoundRect(LRect, Scale(1), TAlphaColor.None, LColor);
   LRect.Offset(LOffset, LOffset);
-  DrawRoundRect(LRect, Scale(2), LFill, LColor);
+  DrawRoundRect(LRect, Scale(1), LFill, LColor);
 end;
 
 procedure TACLChatView.DrawStateIcon(const R: TRect; AState: TACLChatToolCallState; AAnimated: Boolean);
