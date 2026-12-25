@@ -104,6 +104,9 @@ type
   TACLFlowAnimationMode = (famSystem, famAlways, famNever);
   // frmDefault: Direct2D when the system offers it, GDI+ otherwise.
   TACLFlowRenderMode = (frmDefault, frmGdip, frmDirect2D);
+  // What a left-button drag on the empty canvas does. Shift+drag does the other one.
+  // The middle button and Space+drag always pan.
+  TACLFlowBackgroundDrag = (fbdSelect, fbdPan);
 
   { TACLFlowColors }
 
@@ -192,6 +195,8 @@ type
     FShowGrid: Boolean;
     FShowMinimap: Boolean;
     FSnapToGrid: Boolean;
+    FBackgroundDrag: TACLFlowBackgroundDrag;
+    FPanFromBackground: Boolean;
     FSpaceDown: Boolean;
     FStyle: TACLStyleFlowDiagram;
     FStyleScrollBox: TACLStyleScrollBox;
@@ -469,6 +474,7 @@ type
     property LinkAnimations: Boolean read FLinkAnimations write SetLinkAnimations default True;
     property ReadOnly: Boolean read FReadOnly write SetReadOnly default False;
     property RenderMode: TACLFlowRenderMode read FRenderMode write SetRenderMode default frmDefault;
+    property BackgroundDrag: TACLFlowBackgroundDrag read FBackgroundDrag write FBackgroundDrag default fbdSelect;
     property ResourceCollection;
     property ShowGrid: Boolean read FShowGrid write SetShowGrid default True;
     property ShowMinimap: Boolean read FShowMinimap write SetShowMinimap default True;
@@ -2437,8 +2443,13 @@ begin
         DoChanged;
       end;
     dmPan:
-      UpdateCursor;
+      begin
+        if FPanFromBackground and not ACancel and (FOrigin = FDragOrigin) then
+          ClearSelection;
+        UpdateCursor;
+      end;
   end;
+  FPanFromBackground := False;
   FDragToggle := False;
 end;
 
@@ -2458,6 +2469,7 @@ begin
   FDragAnchor := Point(X, Y);
   FDragMoved := False;
   FDragToggle := False;
+  FPanFromBackground := False;
   LHit := HitTest(FDragAnchor);
   LWorld := ClientToWorld(FDragAnchor);
 
@@ -2510,6 +2522,15 @@ begin
     fhLink:
       SelectLink(LHit.Link);
     fhNone:
+      if (FBackgroundDrag = fbdPan) xor (ssShift in Shift) then
+      begin
+        // A plain click still clears the selection: see FinishDrag.
+        FPanFromBackground := not (ssCtrl in Shift);
+        FDragMode := dmPan;
+        FDragOrigin := FOrigin;
+        UpdateCursor;
+      end
+      else
       begin
         FDragMode := dmRubber;
         FRubber := TRectF.Create(LWorld, LWorld);
