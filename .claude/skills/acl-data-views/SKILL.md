@@ -17,7 +17,7 @@ FList.Parent := Host;
 FList.Align := alClient;
 
 LColumn := FList.Columns.Add('Year');
-LColumn.Width := dpiApply(64, PixelsPerInch);
+LColumn.Width := 64;                       // logical (96 dpi) pixels: the list scales it itself
 LColumn.TextAlign := taRightJustify;
 LColumn.CompareMode := tlcmInteger;        // sort as numbers, not as text
 
@@ -29,6 +29,12 @@ FList.OptionsBehavior.DragSorting := True;
 FList.OptionsBehavior.Groups := True;
 FList.OptionsCustomizing.ColumnOrder := True;
 ```
+
+Widths and hints:
+
+- `Column.Width` is in logical pixels; do not pass it through `dpiApply`, the list would scale it twice.
+- With `OptionsView.Columns.AutoWidth` the list shares the free width between the columns again at each resize: set the widths as proportions, and do not expect a width you set to be kept.
+- `OptionsBehavior.CellHints` (on by default) shows the whole text of a cut cell, but it measures with the control's font. With `OnCustomDrawNodeCellValue` and another font it does not fire: decide the hint yourself in `OnGetHint`, measuring with the font you draw with.
 
 Filling it. Always inside `BeginUpdate` / `EndUpdate`; for many rows reserve first:
 

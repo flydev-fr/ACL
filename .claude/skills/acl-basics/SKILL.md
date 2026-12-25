@@ -49,6 +49,7 @@ The program file is the usual `Application.Initialize; Application.CreateForm(TM
 ## Theme and scale
 
 - `TACLApplicationController` (one per application, owned by the main form) or the class `TACLApplication` set them: `DarkMode` is a `TACLBoolean` (`Default` follows the system, `False`, `True`); `TargetDPI` is 0 for automatic or 96, 120, 144, 192.
+- ACL keeps its own scale. Under `TargetDPI` the VCL property `CurrentPPI` still gives the monitor's value, so code that draws or sizes by itself must read `acGetCurrentDpi(AControl)` (`ACL.Utils.DPIAware`), never `CurrentPPI`; otherwise it stays at the screen's scale while the ACL controls follow `TargetDPI`.
 - `TACLApplication.ConfigLoad(ini, 'Application')` before the form is created and `ConfigSave` on exit keep both between runs.
 - A `TACLForm` overrides `ApplicationSettingsChanged(AChanges)` to react (`acDarkMode`, `acScalingMode` in the set). Call `inherited`.
 - Your own painting must ask `TACLApplication.IsDarkMode`.
