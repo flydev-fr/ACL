@@ -19,6 +19,7 @@ function Gtk4WinPrimaryScale: Integer;
 procedure Gtk4WinSetTopMost(AWindow: PtrUInt; AValue: Boolean);
 function Gtk4WinSurfaceHandle(ASurface: PGdkSurface): PtrUInt;
 function Gtk4WinWorkAreaProc: Pointer;
+function Gtk4WinZoomed(AWindow: PtrUInt): Boolean;
 
 var
   Gtk4WinFixedLogicalDpi: Boolean;
@@ -159,6 +160,11 @@ begin
     Exit;
   SetPropW(HWND(AWindow), NoActivateProp, HANDLE(GetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC)));
   SetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC, PtrInt(@NoActivateProc));
+end;
+
+function Gtk4WinZoomed(AWindow: PtrUInt): Boolean;
+begin
+  Result := IsZoomed(HWND(AWindow));
 end;
 
 procedure Gtk4WinSetTopMost(AWindow: PtrUInt; AValue: Boolean);

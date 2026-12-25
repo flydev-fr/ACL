@@ -325,6 +325,7 @@ const
 var
   LDevice: PGdkDevice;
   LDragThreshold: Integer;
+  LNativeX, LNativeY: Double;
   LSurface: PGdkSurface;
   LWindow: TGtk4Window;
   LX, LY: Double;
@@ -344,6 +345,9 @@ begin
       Exit;
     LDevice := gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default));
     gtk_widget_translate_coordinates(LWindow.Widget, PGtkWidget(LWindow.Window), ALocalX, ALocalY, @LX, @LY);
+    gtk_native_get_surface_transform(PGtkNative(LWindow.Window), @LNativeX, @LNativeY);
+    LX := LX + LNativeX;
+    LY := LY + LNativeY;
     case AHitCode of
       HTLEFT..HTBOTTOMRIGHT:
         gdk_toplevel_begin_resize(PGdkToplevel(LSurface), BorderMap[AHitCode], LDevice, 1, LX, LY, 0);

@@ -227,6 +227,8 @@ begin
   Caption := 'ACL Gtk4 test';
   TACLApplication.TargetDPI := TestDpi;
   SetBounds(60, 60, dpiApply(604, PixelsPerInch), dpiApply(390, PixelsPerInch));
+  ClientWidth := dpiApply(604, PixelsPerInch);
+  ClientHeight := dpiApply(390, PixelsPerInch);
   TTestUI.CreateUI(Self);
 end;
 

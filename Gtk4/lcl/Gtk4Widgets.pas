@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Types, Math, dynlibs, LCLType, LMessages, LCLProc, Controls, Forms, Graphics, LCLMessageGlue,
-  LazUTF8, gtk4, Gtk4Platform, Gtk4Proc, Gtk4Objects;
+  LazUTF8, gtk4, Gtk4Platform, Gtk4Frame, Gtk4Proc, Gtk4Objects;
 
 type
   TGtk4Window = class;
@@ -1465,7 +1465,9 @@ begin
   FWindow := PGtkWindow(gtk_window_new);
   g_object_ref(FWindow);
   gtk_window_set_child(FWindow, FWidget);
-  gtk_window_set_default_size(FWindow, Max(1, AParams.Width), Max(1, AParams.Height));
+  if not (FLCLObject is TCustomForm) or (TCustomForm(FLCLObject).BorderStyle <> bsNone) then
+    Gtk4FrameInstall(FWindow, FWidget);
+  gtk_window_set_default_size(FWindow, Max(1, AParams.Width), Max(1, AParams.Height) + Gtk4FrameExtraHeight(FWindow));
   if AParams.Caption <> nil then
     gtk_window_set_title(FWindow, AParams.Caption);
   AttachControllers(PGtkWidget(FWindow));
@@ -1625,6 +1627,8 @@ begin
   LWindow := XWindow;
   if LWindow = 0 then
     Exit;
+  if {$IFDEF MSWINDOWS}Gtk4WinZoomed(LWindow) or {$ENDIF}(gtk_window_is_maximized(FWindow) <> 0) then
+    Exit;
   {$IFDEF MSWINDOWS}
   LScale := NativeScale;
   LOffset := ContentOffset;
@@ -1674,6 +1678,9 @@ begin
     Exit;
   LX := 0;
   LY := 0;
+  if (FLCLObject is TCustomForm) and (TCustomForm(FLCLObject).WindowState = wsNormal) and
+    ({$IFDEF MSWINDOWS}Gtk4WinZoomed(LWindow) or {$ENDIF}(gtk_window_is_maximized(FWindow) <> 0)) then
+    Exit;
   {$IFDEF MSWINDOWS}
   if not Gtk4WinClientOrigin(LWindow, LX, LY) then
     Exit;
@@ -1753,7 +1760,7 @@ begin
   if (FWindow <> nil) and (FBounds.Right - FBounds.Left = FClampGot.cx) and (FBounds.Bottom - FBounds.Top = FClampGot.cy) then
   begin
     if MonitorFits(FClampWanted.cx, FClampWanted.cy) then
-      gtk_window_set_default_size(FWindow, FClampWanted.cx, FClampWanted.cy)
+      gtk_window_set_default_size(FWindow, FClampWanted.cx, FClampWanted.cy + Gtk4FrameExtraHeight(FWindow))
     else
     begin
       Dec(FClampTries);
@@ -1824,7 +1831,7 @@ begin
   FBounds := ARect;
   if Gtk4AllocateDepth = 0 then
   begin
-    gtk_window_set_default_size(FWindow, LWidth, LHeight);
+    gtk_window_set_default_size(FWindow, LWidth, LHeight + Gtk4FrameExtraHeight(FWindow));
     gtk_widget_queue_resize(FWidget);
   end;
 end;
@@ -1845,12 +1852,15 @@ begin
 end;
 
 procedure TGtk4Window.SetVisible(AValue: Boolean);
+var
+  LMapped: Boolean;
 begin
   if AValue then
   begin
+    LMapped := gtk_widget_get_mapped(PGtkWidget(FWindow)) <> 0;
     gtk_widget_set_visible(FWidget, 1);
     gtk_window_present(FWindow);
-    if X11Ready and (FPlaceTimer = 0) then
+    if X11Ready and (FPlaceTimer = 0) and not LMapped then
     begin
       FPlaceTicks := 0;
       FPlaceTimer := g_timeout_add(25, @WindowPlaceTimer, Self);

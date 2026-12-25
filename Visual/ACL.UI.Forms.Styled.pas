@@ -62,6 +62,9 @@ uses
 {$IFDEF LCLGtk2}
   ACL.UI.Core.Impl.Gtk2,
 {$ENDIF}
+{$IFDEF LCLGtk4}
+  ACL.UI.Core.Impl.Gtk4,
+{$ENDIF}
   ACL.UI.Forms.Base,
   ACL.UI.Resources,
   ACL.Utils.Common,
@@ -165,7 +168,7 @@ type
 
 {$ENDIF}
 
-{$IFDEF LCLGtk2}
+{$IF DEFINED(LCLGtk2) OR DEFINED(LCLGtk4)}
 
   { TACLCustomStyledForm }
 
@@ -189,19 +192,27 @@ type
     procedure Loaded; override;
     procedure SetClientHeight(Value: Integer);override;
     procedure SetClientWidth(Value: Integer); override;
+  {$IFDEF LCLGtk2}
     class procedure WSRegisterClass; override;
+  {$ELSE}
+    procedure ResourceChanged; override;
+    function UseCustomStyle: Boolean; override;
+  {$ENDIF}
     property ClientOffsets: TRect read FClientOffsets;
   public
     procedure SetBoundsKeepBase(aLeft, aTop, aWidth, aHeight: Integer); override;
   end;
 
-{$ENDIF}
+{$IFEND}
 
 implementation
 
 uses
 {$IFDEF LCLGtk2}
   Gdk2,
+{$ENDIF}
+{$IFDEF LCLGtk4}
+  Gtk4Frame,
 {$ENDIF}
   ACL.Graphics.Ex,
   ACL.Graphics.SkinImage,
@@ -491,7 +502,12 @@ begin
     PaintAppIcon(ACanvas, FMetrics.RectIcon, LIcon);
   end;
 
+{$IFDEF LCLGtk4}
+  ACanvas.Font := Font;
+  ACanvas.Font.Style := [fsBold];
+{$ELSE}
   ACanvas.Font := Style.CaptionFont;
+{$ENDIF}
   ACanvas.Font.Color := Style.CaptionFontColor[Active];
   ACanvas.Brush.Style := bsClear;
   acTextDraw(ACanvas, Caption, FMetrics.RectText, taLeftJustify, taVerticalCenter, True);
@@ -649,10 +665,56 @@ end;
 
 {$ENDIF}
 
-{$IFDEF LCLGtk2}
+{$IF DEFINED(LCLGtk2) OR DEFINED(LCLGtk4)}
 
 { TACLCustomStyledForm }
 
+{$IFDEF LCLGtk4}
+procedure TACLCustomStyledForm.CalculateMetrics;
+var
+  LButton: TFormButton;
+  LIndent: Integer;
+begin
+  ZeroMemory(@FMetrics, SizeOf(FMetrics));
+  if UseCustomStyle then
+  begin
+    FMetrics.CaptionHeight := dpiApply(34, FCurrentPPI);
+    if ((Icon <> nil) and not Icon.Empty) or not Application.Icon.Empty then
+      FMetrics.IconWidth := dpiApply(16, FCurrentPPI);
+    FMetrics.ButtonSize.cx := dpiApply(46, FCurrentPPI);
+    FMetrics.ButtonSize.cy := FMetrics.CaptionHeight;
+  end;
+  inherited;
+  if UseCustomStyle then
+  begin
+    LIndent := dpiApply(10, FCurrentPPI);
+    FMetrics.RectIcon.Offset(LIndent, 0);
+    FMetrics.RectIconHitBox.Offset(LIndent, 0);
+    Inc(FMetrics.RectText.Left, LIndent);
+  end
+  else
+  begin
+    FMetrics.RectCaption := NullRect;
+    FMetrics.RectText := NullRect;
+    FMetrics.RectIcon := NullRect;
+    FMetrics.RectIconHitBox := NullRect;
+    for LButton := Low(LButton) to High(LButton) do
+      FMetrics.RectButtons[LButton] := NullRect;
+  end;
+end;
+
+procedure TACLCustomStyledForm.ResourceChanged;
+begin
+  inherited;
+  Gtk4FrameSetDark(TACLApplication.IsDarkMode);
+end;
+
+function TACLCustomStyledForm.UseCustomStyle: Boolean;
+begin
+  Result := (Gtk4FrameCurrent = gfmCustom) and (BorderStyle <> bsNone) and
+    (Parent = nil) and not (csDesigning in ComponentState);
+end;
+{$ELSE}
 procedure TACLCustomStyledForm.CalculateMetrics;
 var
   LRect: TRect;
@@ -669,6 +731,7 @@ begin
   end;
   inherited;
 end;
+{$ENDIF}
 
 function TACLCustomStyledForm.IsMouseAtControl: Boolean;
 begin
@@ -812,6 +875,7 @@ begin
   end;
 end;
 
+{$IFDEF LCLGtk2}
 class procedure TACLCustomStyledForm.WSRegisterClass;
 const
   Done: Boolean = False;
@@ -821,7 +885,8 @@ begin
   RegisterWSComponent(TACLCustomStyledForm, TACLWSAdvancedForm);
   Done := True;
 end;
-
 {$ENDIF}
+
+{$IFEND}
 
 end.
