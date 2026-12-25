@@ -16,7 +16,12 @@ unit ACL.UI.Controls.FlowPalette;
 interface
 
 uses
+{$IFDEF FPC}
+  LCLIntf,
+  LCLType,
+{$ELSE}
   {Winapi.}Windows,
+{$ENDIF}
   {Winapi.}Messages,
   // System
   {System.}Classes,

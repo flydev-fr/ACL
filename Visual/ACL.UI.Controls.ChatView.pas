@@ -39,6 +39,7 @@ uses
   // ACL
   ACL.Classes,
   ACL.Geometry,
+  ACL.Geometry.Utils,
   ACL.Graphics,
   ACL.Graphics.Ex,
   ACL.Graphics.TextLayout,

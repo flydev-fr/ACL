@@ -480,6 +480,9 @@ function acFlowGradient(const AStops: TACLFlowColorArray; T: Double): TAlphaColo
 implementation
 
 type
+  TFlowNodeList = TList<TACLFlowNode>;
+  TFlowNodeLayers = TObjectList<TFlowNodeList>;
+
   TFlowRouter = class
   strict private
     FLink: TACLFlowLink;
@@ -2513,7 +2516,7 @@ end;
 
 procedure TACLFlowData.AutoLayout(AHorzGap, AVertGap: Integer);
 var
-  LLayers: TObjectList<TList<TACLFlowNode>>;
+  LLayers: TFlowNodeLayers;
   LVisit: TDictionary<TACLFlowNode, Integer>; // 1 = on the stack, 2 = done
   LForward: TList<TACLFlowLink>;
   procedure Visit(ANode: TACLFlowNode);
@@ -2598,7 +2601,7 @@ begin
   if FNodes.Count = 0 then
     Exit;
   Validate;
-  LLayers := TObjectList<TList<TACLFlowNode>>.Create(True);
+  LLayers := TFlowNodeLayers.Create(True);
   LVisit := TDictionary<TACLFlowNode, Integer>.Create;
   LForward := TList<TACLFlowLink>.Create;
   BeginUpdate;

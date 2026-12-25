@@ -16,7 +16,12 @@ unit ACL.UI.Controls.FlowDiagram;
 interface
 
 uses
+{$IFDEF FPC}
+  LCLIntf,
+  LCLType,
+{$ELSE}
   {Winapi.}Windows,
+{$ENDIF}
   {Winapi.}Messages,
   // System
   {System.}Classes,
@@ -50,7 +55,8 @@ uses
   ACL.UI.Controls.TextEdit,
   ACL.UI.Resources,
   ACL.Utils.Common,
-  ACL.Utils.DPIAware;
+  ACL.Utils.DPIAware,
+  ACL.Utils.Messaging;
 
 type
   TACLFlowDiagram = class;
@@ -509,10 +515,14 @@ procedure acFlowDrawKindGlyph(ARender: TACL2DRender; AKind: TACLFlowNodeKind; co
 implementation
 
 uses
+{$IFDEF FPC}
+  ACL.Graphics.Ex.Cairo,
+{$ELSE}
   {Winapi.}D2D1,
   ACL.Graphics.Ex.D2D,
   ACL.Graphics.Ex.D2D.Types,
   ACL.Graphics.Ex.Gdip,
+{$ENDIF}
   ACL.UI.Controls.TreeList.SubClass;
 
 type
@@ -3188,6 +3198,7 @@ begin
   // Direct2D draws into the device context of WM_PAINT, as GDI+ does, and not into a swap chain
   // of the window: a swap chain hides the child windows (the scroll bars, the in-place editor)
   // and the window cannot go back to GDI painting afterwards.
+{$IFNDEF FPC}
   if (FD2DRender = nil) and not FD2DFailed and (FRenderMode <> frmGdip) and
     not (csDesigning in ComponentState) then
   begin
@@ -3202,6 +3213,10 @@ begin
   end;
   if FGdipRender = nil then
     FGdipRender := TACLGdiplusRender.Create;
+{$ELSE}
+  if FGdipRender = nil then
+    FGdipRender := TACLCairoRender.Create;
+{$ENDIF}
 end;
 
 procedure TACLFlowDiagram.HandlerRenderRecreate(Sender: TObject);
@@ -3277,8 +3292,10 @@ begin
     ARender.SetGeometrySmoothing(TACLBoolean.True);
     // The Direct2D render of ACL starts each paint with the smoothing off, and SetGeometrySmoothing
     // does nothing there: curves and thin links came out as stairs. It has a switch of its own.
+  {$IFNDEF FPC}
     if ARender is TACLDirect2DAbstractRender then
       TACLDirect2DAbstractRender(ARender).SetGeometryAntialiasing(True);
+  {$ENDIF}
     ARender.FillRectangle(ClientRect, FColors[fciCanvas]);
     LView := ViewRect;
     if ARender.Clip(LView, LClipData) then
