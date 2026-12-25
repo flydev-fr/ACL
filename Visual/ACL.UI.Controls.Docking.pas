@@ -1003,6 +1003,7 @@ end;
 
 procedure TACLDockZoneSide.CreateLayout(ASource: TACLDockControl);
 var
+  AActiveIndex: Integer;
   ADockGroup: TACLDockGroup;
   ASourceDockGroup: TWinControl;
   ATargetDockGroup: TACLDockGroup;
@@ -1018,13 +1019,22 @@ begin
       ADockGroup.Layout := ATargetDockGroup.Layout;
       ADockGroup.DisableAlign;
       try
-        while ATargetDockGroup.ControlCount > 0 do
-          ATargetDockGroup.Controls[0].Parent := ADockGroup;
-        ADockGroup.ActiveControlIndex := ATargetDockGroup.ActiveControlIndex;
+        AActiveIndex := ATargetDockGroup.ActiveControlIndex;
+        // The new group gets its parent first: a child that needs its window
+        // while it moves (it holds the focus, for instance) raised
+        // "Control has no parent window" in a group that had none yet.
+        ADockGroup.Parent := ATargetDockGroup;
+        while ATargetDockGroup.ControlCount > 1 do
+        begin
+          if ATargetDockGroup.Controls[0] <> ADockGroup then
+            ATargetDockGroup.Controls[0].Parent := ADockGroup
+          else
+            ATargetDockGroup.Controls[1].Parent := ADockGroup;
+        end;
+        ADockGroup.ActiveControlIndex := AActiveIndex;
       finally
         ADockGroup.EnableAlign;
       end;
-      ADockGroup.Parent := ATargetDockGroup;
       ATargetDockGroup.Layout := GetLayoutDirection;
     end;
 
