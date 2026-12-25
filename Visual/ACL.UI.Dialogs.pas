@@ -440,6 +440,9 @@ uses
 {$ELSEIF DEFINED(LCLGtk2)}
   ACL.UI.Core.Impl.Gtk2,
   ACL.UI.Dialogs.Impl.Other;
+{$ELSEIF DEFINED(LCLGtk4)}
+  ACL.UI.Core.Impl.Gtk4,
+  ACL.UI.Dialogs.Impl.Other;
 {$ENDIF}
 
 type

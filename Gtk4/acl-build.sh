@@ -9,12 +9,12 @@ PROGRAM=${1:-acltest}
 export PPC_CONFIG_PATH=$FPCROOT/fpc/etc
 mkdir -p "$OUT/src/Base" "$OUT/src/Visual" "$OUT/src/lcl" "$OUT/src/Demo" "$OUT/units" "$OUT/bin"
 cp -u "$ROOT"/ACL.Config.inc "$OUT/src/"
-cp -u "$ROOT"/Base/*.pas "$OUT/src/Base/"
+cp -u "$ROOT"/Base/*.pas "$ROOT"/Base/*.inc "$OUT/src/Base/"
 cp -u "$ROOT"/Visual/*.pas "$ROOT"/Visual/*.inc "$ROOT"/Visual/*.res "$OUT/src/Visual/"
 cp -u "$GTK4"/lcl/*.pas "$GTK4"/lcl/*.pp "$GTK4"/bindings/gtk4.pas "$OUT/src/lcl/"
 cp -u "$GTK4"/acl-test/*.lpr "$OUT/src/"
 cp -u "$ROOT"/Demo/*.pas "$ROOT"/Demo/*.dpr "$OUT/src/Demo/"
-rm -f "$OUT"/units/ACL.*
+rm -f "$OUT"/units/ACL.* "$OUT"/units/Demo.*
 cd "$OUT/src"
 case "$PROGRAM" in
   acltest) MAIN=acltest.lpr ;;

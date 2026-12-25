@@ -164,6 +164,8 @@ implementation
 
 {$IF DEFINED(MSWINDOWS)}
   {$I ACL.UI.TrayIcon.Win32.inc}
+{$ELSEIF DEFINED(LCLGtk4)}
+  {$I ACL.UI.TrayIcon.Gtk4.inc}
 {$ELSEIF DEFINED(LCLGtkX)}
   {$I ACL.UI.TrayIcon.GtkX.inc}
 {$ENDIF}

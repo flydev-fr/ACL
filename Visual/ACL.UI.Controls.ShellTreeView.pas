@@ -344,6 +344,10 @@ const
   end;
 
   function FetchIcon(const APath: string): Integer;
+{$IFDEF LCLGtk4}
+  begin
+    Result := RegularFolderImageIndex;
+{$ELSE}
   var
     LError: PGError;
     LFile: PGFile;
@@ -399,6 +403,7 @@ const
     except
       Result := RegularFolderImageIndex;
     end;
+{$ENDIF}
   end;
 
 begin
