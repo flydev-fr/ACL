@@ -32,7 +32,7 @@ uses
 {$ELSE}
   Windows,
 {$ENDIF}
-  {Winapi.}Messages,
+  {Winapi.}Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
   // System
   {System.}Classes,
   {System.}Generics.Defaults,
@@ -125,10 +125,10 @@ type
     procedure Synchronize(AProc: TProc); overload;
     procedure Synchronize(AProc: TThreadMethod); overload;
     // IUnknown
-    function _AddRef: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
-    function _Release: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _AddRef: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _Release: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
     function QueryInterface({$IFDEF FPC}constref{$ELSE}const{$ENDIF}
-      IID: TGUID; out Obj): HRESULT; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+      IID: TGUID; out Obj): HRESULT; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
   public
     destructor Destroy; override;
     procedure BeforeDestruction; override;
@@ -1170,8 +1170,8 @@ begin
 end;
 
 {$IFDEF LCLGtk4}
-function g_main_context_default: Pointer; cdecl; external 'libglib-2.0.so.0';
-procedure g_main_context_wakeup(context: Pointer); cdecl; external 'libglib-2.0.so.0';
+function g_main_context_default: Pointer; cdecl; external {$IFDEF ACL_FPC_WINDOWS}'libglib-2.0-0.dll'{$ELSE}'libglib-2.0.so.0'{$ENDIF};
+procedure g_main_context_wakeup(context: Pointer); cdecl; external {$IFDEF ACL_FPC_WINDOWS}'libglib-2.0-0.dll'{$ELSE}'libglib-2.0.so.0'{$ENDIF};
 {$ENDIF}
 
 class procedure TACLMainThread.Wake;

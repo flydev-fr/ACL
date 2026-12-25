@@ -27,7 +27,7 @@ uses
   Winapi.ShlObj,
   Winapi.Windows,
 {$ENDIF}
-  {Winapi.}Messages,
+  {Winapi.}Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
   // System
   System.AnsiStrings,
   {System.}Classes,

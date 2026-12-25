@@ -18,7 +18,7 @@ unit ACL.UI.Controls.Category;
 interface
 
 uses
-  {Winapi.}Messages,
+  {Winapi.}Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
   // System
   {System.}Classes,
   {System.}Math,

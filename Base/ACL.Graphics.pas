@@ -214,10 +214,10 @@ type
     function GetClientRect: TRect;
   {$IFDEF FPC}
     // IUnknown
-    function _AddRef: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
-    function _Release: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _AddRef: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _Release: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
     function QueryInterface({$IFDEF FPC}constref{$ELSE}const{$ENDIF}
-      IID: TGUID; out Obj): HRESULT; virtual; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+      IID: TGUID; out Obj): HRESULT; virtual; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
   {$ENDIF}
   public
     constructor CreateEx(const S: TSize;
@@ -1595,7 +1595,7 @@ end;
 
 {$IFDEF LCLGtk4}
 const
-  gdkpixbuflib = 'libgdk_pixbuf-2.0.so.0';
+  gdkpixbuflib = {$IFDEF ACL_FPC_WINDOWS}'libgdk_pixbuf-2.0-0.dll'{$ELSE}'libgdk_pixbuf-2.0.so.0'{$ENDIF};
 
 function gdk_pixbuf_get_bits_per_sample(pixbuf: PGdkPixbuf): Integer; cdecl; external gdkpixbuflib;
 function gdk_pixbuf_get_has_alpha(pixbuf: PGdkPixbuf): LongBool; cdecl; external gdkpixbuflib;

@@ -3,7 +3,7 @@ program acltest;
 {$mode delphi}{$H+}
 
 uses
-  cthreads,
+  {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces,
   Classes,
   SysUtils,

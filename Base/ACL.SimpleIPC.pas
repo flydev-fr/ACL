@@ -18,7 +18,7 @@ unit ACL.SimpleIPC;
 interface
 
 uses
-  Messages,
+  Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
   // System
   {System.}Classes,
   {System.}Math,

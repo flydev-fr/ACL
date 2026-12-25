@@ -2081,7 +2081,7 @@ begin
   if ABlock.Include then
   begin
     if VarIsFloat(ABlock.Value) then
-      LHeight := Round(Font.Height * ABlock.Value)
+      LHeight := Round({$IFDEF ACL_FPC_WINDOWS}Double{$ENDIF}(Font.Height * ABlock.Value))
     else
       LHeight := acGetFontHeight(ABlock.Value, Owner.TargetDpi);
 

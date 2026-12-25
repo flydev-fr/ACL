@@ -53,10 +53,10 @@ type
     FRefCount: Integer;
   protected
     // IUnknown
-    function _AddRef: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
-    function _Release: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _AddRef: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _Release: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
     function QueryInterface({$IFDEF FPC}constref{$ELSE}const{$ENDIF}
-      IID: TGUID; out Obj): HRESULT; virtual; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+      IID: TGUID; out Obj): HRESULT; virtual; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
   public
     procedure AfterConstruction; override;
     procedure BeforeDestruction; override;
@@ -69,10 +69,10 @@ type
   TACLUnknownObject = class(TObject, IUnknown)
   protected
     // IUnknown
-    function _AddRef: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
-    function _Release: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _AddRef: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _Release: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
     function QueryInterface({$IFDEF FPC}constref{$ELSE}const{$ENDIF}
-      IID: TGUID; out Obj): HRESULT; virtual; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+      IID: TGUID; out Obj): HRESULT; virtual; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
   end;
 
   { TACLUnknownPersistent }
@@ -82,10 +82,10 @@ type
     FIsDestroying: Boolean;
   protected
     // IUnknown
-    function _AddRef: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
-    function _Release: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _AddRef: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _Release: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
     function QueryInterface({$IFDEF FPC}constref{$ELSE}const{$ENDIF}
-      IID: TGUID; out Obj): HRESULT; virtual; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+      IID: TGUID; out Obj): HRESULT; virtual; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
     // Properties
     property IsDestroying: Boolean read FIsDestroying;
   public
@@ -99,10 +99,10 @@ type
     FIsDestroying: Boolean;
   protected
     // IUnknown
-    function _AddRef: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
-    function _Release: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _AddRef: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _Release: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
     function QueryInterface({$IFDEF FPC}constref{$ELSE}const{$ENDIF}
-      IID: TGUID; out Obj): HRESULT; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+      IID: TGUID; out Obj): HRESULT; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
     // Properties
     property IsDestroying: Boolean read FIsDestroying;
   public
@@ -119,10 +119,10 @@ type
     FUpdateCount: Integer;
 
     // IUnknown
-    function _AddRef: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
-    function _Release: Integer; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _AddRef: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+    function _Release: Integer; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
     function QueryInterface({$IFDEF FPC}constref{$ELSE}const{$ENDIF}
-      IID: TGUID; out Obj): HRESULT; {$IFDEF MSWINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
+      IID: TGUID; out Obj): HRESULT; {$IFDEF ACL_OS_WINDOWS}stdcall{$ELSE}cdecl{$ENDIF};
   protected
     procedure Update(Item: TCollectionItem); override; final;
     procedure UpdateCore(Item: TCollectionItem); virtual;

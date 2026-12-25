@@ -25,7 +25,7 @@ uses
   {Winapi.}ActiveX,
   {Winapi.}Windows,
 {$ENDIF}
-  {Winapi.}Messages,
+  {Winapi.}Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
   // System
   {System.}Classes,
   {System.}Generics.Defaults,

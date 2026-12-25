@@ -23,7 +23,7 @@ uses
 {$IFDEF FPC}
   LCLIntf,
   LCLType,
-  Messages,
+  Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
 {$ELSE}
   Winapi.ActiveX,
   Winapi.DwmApi,

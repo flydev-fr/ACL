@@ -24,7 +24,7 @@ uses
   LMessages,
 {$ELSE}
   {Winapi.}Windows,
-  {Winapi.}Messages,
+  {Winapi.}Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
 {$ENDIF}
   // System
   {System.}Classes,
@@ -223,7 +223,7 @@ function LangGetInfo(const ALangFile: string;
 
 procedure LangSetFileClass(AClass: TACLLocalizationClass);
 
-{$IFDEF LINUX}
+{$IF DEFINED(LINUX) OR DEFINED(ACL_FPC_WINDOWS)}
 function GetUserDefaultUILanguage: Cardinal;
 {$ENDIF}
 implementation
@@ -243,6 +243,16 @@ uses
 var
   FLangFile: TACLLocalization;
   FLangFileClass: TACLLocalizationCLass = TACLLocalization;
+
+{$IFDEF ACL_FPC_WINDOWS}
+function GetUserDefaultUILanguageNative: Word; stdcall;
+  external 'kernel32.dll' name 'GetUserDefaultUILanguage';
+
+function GetUserDefaultUILanguage: Cardinal;
+begin
+  Result := GetUserDefaultUILanguageNative;
+end;
+{$ENDIF}
 
 {$IFDEF LINUX}
 function GetUserDefaultUILanguage: Cardinal;

@@ -18,7 +18,7 @@ unit ACL.UI.Controls.MagnifierGlass;
 interface
 
 uses
-  Messages,
+  Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
 {$IFDEF FPC}
   LCLIntf,
   LCLType,

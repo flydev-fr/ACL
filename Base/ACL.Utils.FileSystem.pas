@@ -760,7 +760,7 @@ var
 begin
   I := acLastDelimiter(acFilePathDelims, Filename);
   if (I > 1) and CharInSet(FileName[I], ['\', '/']) and
-    not CharInSet(FileName[I - 1], ['\', '/'{$IFDEF MSWINDOWS}, ':'{$ENDIF}])
+    not CharInSet(FileName[I - 1], ['\', '/'{$IFDEF ACL_OS_WINDOWS}, ':'{$ENDIF}])
   then
     Dec(I);
   Result := Copy(FileName, 1, I);
@@ -783,6 +783,16 @@ begin
     var J := acPos(PathDelim, FileName, False, Length(acUncPrefix) + 1);
     if J > 0 then
       Exit(Copy(FileName, 1, J - 1));
+    Exit(FileName);
+  end;
+{$ENDIF}
+{$IFDEF ACL_FPC_WINDOWS}
+  if (Length(FileName) >= 2) and (FileName[2] = DriveDelim) then
+    Exit(Copy(FileName, 1, 2));
+  if acIsUncFileName(FileName) then
+  begin
+    if acPos(PathDelim, FileName, False, Length(acUncPrefix) + 1) > 0 then
+      Exit(Copy(FileName, 1, acPos(PathDelim, FileName, False, Length(acUncPrefix) + 1) - 1));
     Exit(FileName);
   end;
 {$ENDIF}
@@ -840,7 +850,7 @@ end;
 
 function acIsRelativeFileName(const AFileName: string): Boolean;
 begin
-{$IFDEF MSWINDOWS}
+{$IFDEF ACL_OS_WINDOWS}
   if (Length(AFileName) >= 2) and (AFileName[2] = ':') then
     Exit(False); // C: C:\
 {$ELSE}
@@ -864,7 +874,7 @@ begin
   if acGetMinimalCommonPath(ACommonPath, acExtractFilePath(AFileName)) then
   begin
     ALevel := acCharCount(Copy(ARootPath, Length(ACommonPath) + 1, MaxInt), PathDelim);
-  {$IFDEF MSWINDOWS}
+  {$IFDEF ACL_OS_WINDOWS}
     if (ALevel > 2) and acSameText(acIncludeTrailingPathDelimiter(acExtractFileDrive(AFileName)), ACommonPath) then
       Result := Copy(AFileName, 3, MaxInt)
     else
@@ -1097,11 +1107,13 @@ begin
   else
   begin
     // Refer to fmOpenReadWriteExclusive description above.
+  {$IFNDEF ACL_FPC_WINDOWS}
     if AMode and fmOpenReadOnly = fmOpenReadOnly then
     begin
       AMode := AMode and not fmShareDenyNone;
       AMode := AMode or fmShareNoLocking;
     end;
+  {$ENDIF}
     Result := {System.}SysUtils.FileOpen(AFileName, AMode);
     if (Result = -1) and ACreateIfNotExists then
       Result := {System.}SysUtils.FileCreate(AFileName, ARights);
@@ -1167,6 +1179,8 @@ function acFileSetAttr(const FileName: string; AAttr: Cardinal): Boolean;
 begin
 {$IFDEF MSWINDOWS}
   Result := SetFileAttributesW(PWideChar(acPrepareFileName(FileName)), AAttr)
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+  Result := FileSetAttr(FileName, AAttr) = 0;
 {$ELSE}
   Result := False;
 {$ENDIF}
@@ -1598,6 +1612,26 @@ begin
     Init(LData);
   finally
     Winapi.Windows.FindClose(LHandle);
+  end;
+end;
+
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+
+function TACLFileStat.Init(const AFileName: string): Boolean;
+var
+  LInfo: TSearchRec;
+begin
+  Reset;
+  Result := FindFirst(acExcludeTrailingPathDelimiter(AFileName), faAnyFile, LInfo) = 0;
+  if Result then
+  try
+    CreationTime := LInfo.TimeStamp;
+    LastAccessTime := LInfo.TimeStamp;
+    LastWriteTime := LInfo.TimeStamp;
+    Size := LInfo.Size;
+    Attributes := LInfo.Attr;
+  finally
+    FindClose(LInfo);
   end;
 end;
 

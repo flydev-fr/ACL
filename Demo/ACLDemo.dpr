@@ -6,7 +6,7 @@ program ACLDemo;
 
 uses
 {$IFDEF FPC}
-  cthreads,
+  {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces,
   ACL.SQLite3 in '../Base/ACL.SQLite3.pas',
 {$ENDIF}

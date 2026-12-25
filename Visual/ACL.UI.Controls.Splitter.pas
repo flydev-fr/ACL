@@ -22,7 +22,7 @@ uses
   LCLIntf,
   LCLType,
 {$ELSE}
-  {Winapi.}Messages,
+  {Winapi.}Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
   {Winapi.}Windows,
 {$ENDIF}
   // System

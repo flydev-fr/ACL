@@ -65,7 +65,7 @@ const
   //G_USER_DIRECTORY_VIDEOS = 7;
 {$ENDIF}
 
-{$IF DEFINED(MSWINDOWS)}
+{$IF DEFINED(ACL_OS_WINDOWS)}
   acShortcutExt = '.lnk';
 {$ELSEIF DEFINED(LINUX)}
   acShortcutExt = '.desktop';
@@ -276,7 +276,7 @@ const
   PIDL_VIRTUAL  = 8;
 
 const
-  libGLib2 = 'libgobject-2.0.so.0';
+  libGLib2 = {$IFDEF ACL_FPC_WINDOWS}'libglib-2.0-0.dll'{$ELSE}'libgobject-2.0.so.0'{$ENDIF};
 
 function g_get_user_special_dir(directory: DWORD): PChar; cdecl; external libGLib2;
 {$ENDIF}
@@ -360,6 +360,8 @@ begin
   finally
     LData.Free;
   end;
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+begin
 {$ELSE}
 begin
   FormatSettings := TFormatSettings.Create(GetThreadLocale);
@@ -372,6 +374,8 @@ begin
   Result := IsUserAnAdmin;
 {$ELSEIF DEFINED(LINUX)}
   Result := fpGetUID = 0;
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+  Result := False;
 {$ELSE}
   {$MESSAGE FATAL 'NotImplemented'}
 {$ENDIF}
@@ -594,6 +598,9 @@ begin
   finally
     LError.Free;
   end;
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+begin
+  Result := False;
 {$ELSE}
   {$MESSAGE FATAL 'ShellExecuteWithElevatedRights is not implemented'}
 {$ENDIF}
@@ -947,6 +954,12 @@ begin
   finally
     SetErrorMode(LErrorMode);
   end;
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+begin
+  if (Length(AFileName) >= 2) and (AFileName[2] = DriveDelim) then
+    Result := SysUtils.DiskFree(Ord(UpCase(AFileName[1])) - Ord('A') + 1)
+  else
+    Result := SysUtils.DiskFree(0);
 {$ELSE}
 begin
   Result := SysUtils.DiskFree(SysUtils.AddDisk(acExtractFileDir(AFileName)));
@@ -1009,6 +1022,9 @@ begin
     sdHibernate, sdSleep:
       Result := SetSystemPowerState(AMode = sdSleep, False);
   end;
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+begin
+  Result := False;
 {$ELSE}
 const
   // https://www.computerhope.com/unix/ushutdow.htm

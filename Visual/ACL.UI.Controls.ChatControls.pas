@@ -15,7 +15,7 @@ unit ACL.UI.Controls.ChatControls;
 interface
 
 uses
-  Messages,
+  Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
 {$IFDEF FPC}
   LCLIntf,
   LCLType,

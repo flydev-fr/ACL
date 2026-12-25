@@ -30,7 +30,16 @@
     // Now, only Gtk2 and Gtk3 widget sets are supported.
     {$MESSAGE FATAL 'ACL is not ready for this WidgetSet'}
   {$ENDIF}
+
+  {$IFDEF MSWINDOWS}
+    {$DEFINE ACL_FPC_WINDOWS}
+    {$UNDEF MSWINDOWS}
+  {$ENDIF}
 {$ENDIF}
+
+{$IF DEFINED(MSWINDOWS) OR DEFINED(ACL_FPC_WINDOWS)}
+  {$DEFINE ACL_OS_WINDOWS}
+{$IFEND}
 
 // CPU64 is defined in FreePascal when target is 64-bit
 // Win64 is defined in Delphi when target is Windows 64-bit (x86-64 or ARM64EC)

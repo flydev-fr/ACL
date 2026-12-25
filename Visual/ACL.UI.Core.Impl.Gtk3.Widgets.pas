@@ -23,7 +23,7 @@ uses
   LCLIntf,
   LCLType,
   LMessages,
-  Messages,
+  Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
   // Gtk
   Cairo,
   Gtk3Int,

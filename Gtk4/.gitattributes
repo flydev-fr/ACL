@@ -1,1 +1,2 @@
 acl-build.sh text eol=lf
+acl-build-win64.sh text eol=lf

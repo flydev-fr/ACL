@@ -24,7 +24,7 @@ uses
 {$ELSE}
   Windows,
 {$ENDIF}
-  Messages,
+  Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
   // System
   {System.}Classes,
   {System.}Generics.Collections,

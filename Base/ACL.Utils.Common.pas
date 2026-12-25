@@ -19,6 +19,9 @@ unit ACL.Utils.Common;
 interface
 
 uses
+{$IFDEF ACL_FPC_WINDOWS}
+  Windows,
+{$ENDIF}
 {$IFDEF FPC}
   InterfaceBase,
   LCLIntf,
@@ -195,7 +198,7 @@ type
   end;
 
 const
-{$IF DEFINED(MSWINDOWS)}
+{$IF DEFINED(ACL_OS_WINDOWS)}
   ExeExt = '.exe';
   LibExt = '.dll';
 {$ELSEIF DEFINED(LINUX)}
@@ -563,6 +566,16 @@ begin
   finally
     acSetThreadErrorMode(LErrorMode);
   end;
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+begin
+  Result := Windows.LoadLibraryW(PWideChar(UnicodeString(AFileName)));
+  if AErrorText <> nil then
+  begin
+    if Result <> 0 then
+      AErrorText^ := ''
+    else
+      AErrorText^ := acLastSystemErrorMessage;
+  end;
 {$ELSE}
 var
   LActualLibPath: string;
@@ -616,6 +629,8 @@ begin
   Result := GetModuleHandle(PChar(AFileName));
 {$ELSEIF DEFINED(LINUX)}
   Result := HMODULE(dlopen(PChar(AFileName), RTLD_LAZY or RTLD_NOLOAD));
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+  Result := Windows.GetModuleHandleW(PWideChar(UnicodeString(AFileName)));
 {$ELSE}
   {$MESSAGE FATAL 'Not Implemented'}
 {$ENDIF}

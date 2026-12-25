@@ -21,7 +21,10 @@ uses
   GLib2, Contnrs, Types;
 
 const
-  libGio2 = 'libgio-2.0.so.0';
+  libGio2 = {$IFDEF ACL_FPC_WINDOWS}'libgio-2.0-0.dll'{$ELSE}'libgio-2.0.so.0'{$ENDIF};
+{$IFDEF ACL_FPC_WINDOWS}
+  gobjectlib = 'libglib-2.0-0.dll';
+{$ENDIF}
 
 type
   PGIcon = Pointer;

@@ -18,7 +18,7 @@ unit ACL.UI.Core.Impl.Win32;
 interface
 
 uses
-  Messages,
+  Messages,{$IFDEF ACL_FPC_WINDOWS} ACL.Utils.Messages,{$ENDIF}
   Windows,
   // System
   Types,

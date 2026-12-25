@@ -94,7 +94,7 @@ type
     procedure AddPlainText(const AText: string);
     // Most effective way to list current formats
     procedure EnumFormats(ACallback: TProc<TClipboardFormat>);
-  {$IFDEF LINUX}
+  {$IF DEFINED(LINUX) OR DEFINED(ACL_FPC_WINDOWS)}
     function EncodeFiles(AFiles: TACLStringList): string;
   {$ENDIF}
     function HasPlainText: Boolean;
@@ -503,7 +503,7 @@ begin
 {$ENDIF}
 end;
 
-{$IFDEF LINUX}
+{$IF DEFINED(LINUX) OR DEFINED(ACL_FPC_WINDOWS)}
 function TACLClipboardHelper.EncodeFiles(AFiles: TACLStringList): string;
 var
   I: Integer;
