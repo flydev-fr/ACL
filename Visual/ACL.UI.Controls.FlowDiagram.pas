@@ -339,6 +339,7 @@ type
     procedure BeginEdit(AKind: TEditKind; ANode: TACLFlowNode; AField: TACLFlowField);
     procedure EndEdit(AAccept: Boolean);
     procedure PositionEditor;
+    procedure UpdateEditorColors;
     function ChangeField(AField: TACLFlowField; AValue: string): Boolean;
     //# Undo
     procedure PushUndo;
@@ -505,11 +506,11 @@ uses
   {Winapi.}D2D1,
   ACL.Graphics.Ex.D2D,
   ACL.Graphics.Ex.D2D.Types,
-  ACL.Graphics.Ex.Gdip;
+  ACL.Graphics.Ex.Gdip,
+  ACL.UI.Controls.TreeList.SubClass;
 
 type
   TWinControlAccess = class(TWinControl);
-  TDirect2DRenderAccess = class(TACLDirect2DAbstractRender);
 
 const
   ClipboardSignature = '<!--acl-flow-->';
@@ -849,6 +850,9 @@ begin
   FFitCache.Clear;
   if FData <> nil then
     FData.InvalidateLayout;
+  // An editor that is open follows a change of theme.
+  if FEditor <> nil then
+    UpdateEditorColors;
 end;
 
 procedure TACLFlowDiagram.ResourceChanged;
@@ -1206,6 +1210,7 @@ end;
 procedure TACLFlowDiagram.ZoomToFit;
 var
   LBounds: TRectF;
+  LLink: TACLFlowLink;
   LPass: Integer;
   LView: TRect;
   LZoom: Single;
@@ -1215,6 +1220,10 @@ begin
   if IsEditing then
     EndEdit(True);
   LBounds := RectFOf(FData.ContentBounds);
+  // A link that goes around the cards runs outside of them: it is a part of the picture.
+  for LLink in FData.Links do
+    if System.Length(LLink.Points) > 0 then
+      LBounds.Union(LLink.Bounds);
   LBounds.Inflate(28, 28);
   // Twice: the first pass may show or hide a scroll bar.
   for LPass := 0 to 1 do
@@ -1992,6 +2001,7 @@ begin
     LChoices.Free;
   end;
   TWinControlAccess(FEditor).OnExit := HandlerEditorExit;
+  UpdateEditorColors;
   // The editor is a real control: it takes the scale of the card it sits on,
   // so that its font and its buttons follow the zoom.
   LPPI := EnsureRange(Round(FCurrentPPI * FZoom), 48, 480);
@@ -2013,6 +2023,38 @@ begin
   else if FEditor is TACLComboBox then
     TACLComboBox(FEditor).DroppedDown := True;
   Invalidate;
+end;
+
+procedure TACLFlowDiagram.UpdateEditorColors;
+
+  procedure Apply(AStyle: TACLStyleEdit);
+  begin
+    // The editor continues the box of the field it stands on: same fill, same text.
+    AStyle.ColorContent.Value := FColors[fciInput];
+    AStyle.ColorContentDisabled.Value := FColors[fciInput];
+    AStyle.ColorText.Value := FColors[fciText];
+    AStyle.ColorTextDisabled.Value := FColors[fciMuted];
+    AStyle.ColorTextHint.Value := FColors[fciMuted];
+  end;
+
+var
+  LList: TACLStyleTreeList;
+begin
+  if FEditor is TACLMemo then
+    Apply(TACLMemo(FEditor).Style)
+  else if FEditor is TACLSpinEdit then
+    Apply(TACLSpinEdit(FEditor).Style)
+  else if FEditor is TACLEdit then
+    Apply(TACLEdit(FEditor).Style)
+  else if FEditor is TACLComboBox then
+  begin
+    Apply(TACLComboBox(FEditor).Style);
+    // The list that drops is a part of the same editor.
+    LList := TACLComboBox(FEditor).StyleDropDownList;
+    LList.RowColor1.Value := FColors[fciInput];
+    LList.RowColor2.Value := FColors[fciInput];
+    LList.RowColorText.Value := FColors[fciText];
+  end;
 end;
 
 procedure TACLFlowDiagram.PositionEditor;
@@ -2735,31 +2777,54 @@ const
   Margin = 12;
 var
   LFree: Boolean;
+  LLink: TACLFlowLink;
   LNode: TACLFlowNode;
   LRect: TRect;
-  LRing, LStep, DX, DY: Integer;
+  LView: TRectF;
+  LLinks: Boolean;
+  LRing, LRings, LStep, DX, DY: Integer;
 begin
   // Rings around the wanted place, nearest first. The steps are whole grid cells,
   // so a place that was on the grid stays on it.
   LStep := Max(FGridSize, 1);
   LStep := LStep * Max(1, Round(32 / LStep));
-  for LRing := 0 to 60 do
-    for DY := -LRing to LRing do
-      for DX := -LRing to LRing do
-        if Max(Abs(DX), Abs(DY)) = LRing then
-        begin
-          Result := Point(AOrigin.X + DX * LStep, AOrigin.Y + DY * LStep);
-          LRect := Rect(Result.X - Margin, Result.Y - Margin, Result.X + AWidth + Margin, Result.Y + AHeight + Margin);
-          LFree := True;
-          for LNode in FData.Nodes do
-            if (LNode <> AIgnore) and LNode.Bounds.IntersectsWith(LRect) then
-            begin
-              LFree := False;
-              Break;
-            end;
-          if LFree then
-            Exit;
-        end;
+  // First a place in sight that is clear of the cards and of the links; where the view has none,
+  // a place clear of the cards alone, wherever it is.
+  LView := ViewWorldRect;
+  for LLinks := (FData.Links.Count > 0) downto False do
+  begin
+    LRings := 60;
+    if LLinks then
+      LRings := Min(LRings, Ceil(Max(LView.Width, LView.Height) / LStep));
+    for LRing := 0 to LRings do
+      for DY := -LRing to LRing do
+        for DX := -LRing to LRing do
+          if Max(Abs(DX), Abs(DY)) = LRing then
+          begin
+            Result := Point(AOrigin.X + DX * LStep, AOrigin.Y + DY * LStep);
+            if LLinks and ((Result.X < LView.Left) or (Result.Y < LView.Top) or
+              (Result.X + AWidth > LView.Right) or (Result.Y + AHeight > LView.Bottom))
+            then
+              Continue;
+            LRect := Rect(Result.X - Margin, Result.Y - Margin, Result.X + AWidth + Margin, Result.Y + AHeight + Margin);
+            LFree := True;
+            for LNode in FData.Nodes do
+              if (LNode <> AIgnore) and LNode.Bounds.IntersectsWith(LRect) then
+              begin
+                LFree := False;
+                Break;
+              end;
+            if LFree and LLinks then
+              for LLink in FData.Links do
+                if LLink.IntersectsRect(TRectF.Create(LRect)) then
+                begin
+                  LFree := False;
+                  Break;
+                end;
+            if LFree then
+              Exit;
+          end;
+  end;
   Result := AOrigin;
 end;
 
@@ -2785,6 +2850,8 @@ begin
     EndEdit(True);
   HideDropGhost;
   PushUndo;
+  // The links as they run now: a card put at the centre keeps clear of them.
+  FData.Validate;
   FData.BeginUpdate;
   try
     Result := FData.AddNode(AKind, ATitle);
@@ -3187,10 +3254,10 @@ begin
   try
     FData.Validate;
     ARender.SetGeometrySmoothing(TACLBoolean.True);
-    // The Direct2D render of ACL starts each paint with the smoothing off and has no switch for it:
-    // curves and thin links came out as stairs. The device context is asked directly.
+    // The Direct2D render of ACL starts each paint with the smoothing off, and SetGeometrySmoothing
+    // does nothing there: curves and thin links came out as stairs. It has a switch of its own.
     if ARender is TACLDirect2DAbstractRender then
-      TDirect2DRenderAccess(ARender).FDeviceContext.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+      TACLDirect2DAbstractRender(ARender).SetGeometryAntialiasing(True);
     ARender.FillRectangle(ClientRect, FColors[fciCanvas]);
     LView := ViewRect;
     if ARender.Clip(LView, LClipData) then

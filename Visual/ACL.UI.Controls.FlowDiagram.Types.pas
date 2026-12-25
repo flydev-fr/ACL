@@ -395,6 +395,8 @@ type
     function Length: Single;
     function PointAt(ADistance: Single): TPointF;
     function DistanceTo(const P: TPointF): Single;
+    // True if the path, as it was last calculated, passes through the rectangle.
+    function IntersectsRect(const R: TRectF): Boolean;
     property Animation: TACLFlowLinkAnimation read GetAnimation write SetAnimation;
     property AnimationSpeed: Single read GetAnimationSpeed write SetAnimationSpeed;
     property Caption: string read FCaption write SetCaption;
@@ -486,8 +488,10 @@ type
     function Hits(const APoints: TACLFlowPointArray; AFirstHit: PInteger = nil): Integer;
     function BuildCurve(const A, B: TPointF; const AWay: TACLFlowPointArray): TACLFlowPointArray;
     function BuildOrthogonal(const AAnchors: TACLFlowPointArray; ARadius: Single): TACLFlowPointArray;
+    function BuildSmooth(const AAnchors: TACLFlowPointArray; AFull: Boolean): TACLFlowPointArray;
+    function OrthogonalAnchors(const A, B: TPointF; AStub, ARoom: Single; AHits: PInteger = nil): TACLFlowPointArray;
     function RouteCurved(const A, B: TPointF): TACLFlowPointArray;
-    function RouteOrthogonal(const A, B: TPointF; ARadius: Single; AHits: PInteger = nil): TACLFlowPointArray;
+    function RouteOrthogonal(const A, B: TPointF; ARadius: Single): TACLFlowPointArray;
   public
     constructor Create(ALink: TACLFlowLink);
     function Route: TACLFlowPointArray;
@@ -741,6 +745,9 @@ begin
 end;
 
 function TFlowRouter.RouteCurved(const A, B: TPointF): TACLFlowPointArray;
+const
+  // Distance kept from the cards by a way around them: the widest that is free.
+  Rooms: array[0..2] of Single = (64, 44, 28);
 var
   LBest, LTry: TACLFlowPointArray;
   LBestHits, LHit, LHits, LNextHit, LSide: Integer;
@@ -748,6 +755,7 @@ var
   LWay, LWayTry: TACLFlowPointArray;
   LPoint: TPointF;
   LRect: TRectF;
+  LAnchors, LAnchorsTry: TACLFlowPointArray;
   LAttempt, I, J: Integer;
 begin
   SetLength(LWay, 0);
@@ -802,14 +810,114 @@ begin
     LHit := LNextHit;
   end;
   // A curve that still runs under a card - a link that goes backwards always crosses its own
-  // two cards - gives way to the right-angled route, drawn with wide corners.
+  // two cards - takes the way of the right-angled route, which goes around the cards, and stays
+  // a curve: the corners of that way only guide it. The way is taken wide enough for the curve
+  // to round every corner in full; failing that, wide with some corners rounded less.
+  for LSide := 0 to 1 do
+    if LBestHits > 0 then
+      for I := Low(Rooms) to High(Rooms) do
+      begin
+        LAnchors := OrthogonalAnchors(A, B, Rooms[I], Rooms[I], @LHits);
+        if LHits = 0 then
+        begin
+          LTry := BuildSmooth(LAnchors, LSide = 0);
+          if Hits(LTry) = 0 then
+          begin
+            LBest := LTry;
+            LBestHits := 0;
+            Break;
+          end;
+        end;
+      end;
+  // No room for that: the way hugs the cards, and each corner is rounded as far as the cards allow.
   if LBestHits > 0 then
   begin
-    LTry := RouteOrthogonal(A, B, 22, @LHits);
-    if LHits < LBestHits then
+    LAnchors := OrthogonalAnchors(A, B, 1.5 * acFlowLinkStub, 12, @LHits);
+    LAnchorsTry := OrthogonalAnchors(A, B, acFlowLinkStub, 12, @J);
+    if (J < LHits) or (J = LHits) and (System.Length(LAnchorsTry) < System.Length(LAnchors)) then
+      LAnchors := LAnchorsTry;
+    LTry := BuildSmooth(LAnchors, False);
+    if Hits(LTry) < LBestHits then
       LBest := LTry;
   end;
   Result := LBest;
+end;
+
+function TFlowRouter.BuildSmooth(const AAnchors: TACLFlowPointArray; AFull: Boolean): TACLFlowPointArray;
+const
+  // Share of the two sides of a corner that its curve takes: all of it, unless a card is in the way.
+  Shares: array[0..5] of Single = (1, 0.75, 0.5, 0.33, 0.2, 0.1);
+var
+  LArc, LCorner: TACLFlowPointArray;
+  LCount, LSteps: Integer;
+  LIn, LOut, LLenIn, LLenOut: Single;
+  P, PA, PB, PC: TPointF;
+  T, U: Single;
+  I, J, K: Integer;
+
+  procedure Add(const APoint: TPointF);
+  begin
+    if (LCount > 0) and (Result[LCount - 1].Distance(APoint) < 0.05) then
+      Exit;
+    if LCount = System.Length(Result) then
+      SetLength(Result, LCount + 64);
+    Result[LCount] := APoint;
+    Inc(LCount);
+  end;
+
+begin
+  LCount := 0;
+  SetLength(Result, 0);
+  SetLength(LCorner, 3);
+  Add(AAnchors[0]);
+  for I := 1 to High(AAnchors) - 1 do
+  begin
+    PB := AAnchors[I];
+    LLenIn := PB.Distance(AAnchors[I - 1]);
+    LLenOut := PB.Distance(AAnchors[I + 1]);
+    if (LLenIn < 0.5) or (LLenOut < 0.5) then
+    begin
+      Add(PB);
+      Continue;
+    end;
+    // Two corners share the side between them, half each: the curves meet in its middle
+    // with the same direction. The first and the last side are not shared.
+    LIn := LLenIn;
+    if I > 1 then
+      LIn := LIn / 2;
+    LOut := LLenOut;
+    if I < High(AAnchors) - 1 then
+      LOut := LOut / 2;
+    for K := Low(Shares) to High(Shares) do
+    begin
+      T := LIn * Shares[K] / LLenIn;
+      PA := TPointF.Create(PB.X + (AAnchors[I - 1].X - PB.X) * T, PB.Y + (AAnchors[I - 1].Y - PB.Y) * T);
+      T := LOut * Shares[K] / LLenOut;
+      PC := TPointF.Create(PB.X + (AAnchors[I + 1].X - PB.X) * T, PB.Y + (AAnchors[I + 1].Y - PB.Y) * T);
+      LSteps := EnsureRange(Round((PA.Distance(PB) + PB.Distance(PC)) / 6), 6, 40);
+      SetLength(LArc, LSteps + 1);
+      for J := 0 to LSteps do
+      begin
+        T := J / LSteps;
+        U := 1 - T;
+        LArc[J] := TPointF.Create(U * U * PA.X + 2 * U * T * PB.X + T * T * PC.X,
+          U * U * PA.Y + 2 * U * T * PB.Y + T * T * PC.Y);
+      end;
+      // The curve cuts the corner: it must not meet a card that the corner itself goes around.
+      LCorner[0] := PA;
+      LCorner[1] := PB;
+      LCorner[2] := PC;
+      if AFull or (K = High(Shares)) or (Hits(LArc) <= Hits(LCorner)) then
+        Break;
+    end;
+    for J := 0 to High(LArc) do
+    begin
+      P := LArc[J];
+      Add(P);
+    end;
+  end;
+  Add(AAnchors[High(AAnchors)]);
+  SetLength(Result, LCount);
 end;
 
 function TFlowRouter.BuildOrthogonal(const AAnchors: TACLFlowPointArray; ARadius: Single): TACLFlowPointArray;
@@ -858,7 +966,12 @@ begin
   SetLength(Result, LCount);
 end;
 
-function TFlowRouter.RouteOrthogonal(const A, B: TPointF; ARadius: Single; AHits: PInteger): TACLFlowPointArray;
+function TFlowRouter.RouteOrthogonal(const A, B: TPointF; ARadius: Single): TACLFlowPointArray;
+begin
+  Result := BuildOrthogonal(OrthogonalAnchors(A, B, acFlowLinkStub, 12), ARadius);
+end;
+
+function TFlowRouter.OrthogonalAnchors(const A, B: TPointF; AStub, ARoom: Single; AHits: PInteger): TACLFlowPointArray;
 const
   HitCost = 100000;
 var
@@ -892,8 +1005,8 @@ var
   I: Integer;
 begin
   LBestScore := MaxDouble;
-  LX1 := A.X + acFlowLinkStub;
-  LX2 := B.X - acFlowLinkStub;
+  LX1 := A.X + AStub;
+  LX2 := B.X - AStub;
   if LX2 >= LX1 then
   begin
     Consider([A, TPointF.Create((LX1 + LX2) / 2, A.Y), TPointF.Create((LX1 + LX2) / 2, B.Y), B]);
@@ -924,15 +1037,15 @@ begin
         LRect := RectFOf(FLink.Target.Node.Bounds, 6)
       else
         LRect := FObstacles[I];
-      Consider([A, TPointF.Create(LX1, A.Y), TPointF.Create(LX1, LRect.Top - 12),
-        TPointF.Create(LX2, LRect.Top - 12), TPointF.Create(LX2, B.Y), B]);
-      Consider([A, TPointF.Create(LX1, A.Y), TPointF.Create(LX1, LRect.Bottom + 12),
-        TPointF.Create(LX2, LRect.Bottom + 12), TPointF.Create(LX2, B.Y), B]);
+      Consider([A, TPointF.Create(LX1, A.Y), TPointF.Create(LX1, LRect.Top - ARoom),
+        TPointF.Create(LX2, LRect.Top - ARoom), TPointF.Create(LX2, B.Y), B]);
+      Consider([A, TPointF.Create(LX1, A.Y), TPointF.Create(LX1, LRect.Bottom + ARoom),
+        TPointF.Create(LX2, LRect.Bottom + ARoom), TPointF.Create(LX2, B.Y), B]);
     end;
   end;
   if AHits <> nil then
     AHits^ := Trunc(LBestScore / HitCost);
-  Result := BuildOrthogonal(LBest, ARadius);
+  Result := LBest;
 end;
 
 function TFlowRouter.Route: TACLFlowPointArray;
@@ -2124,6 +2237,22 @@ begin
       T := EnsureRange(((P.X - A.X) * (B.X - A.X) + (P.Y - A.Y) * (B.Y - A.Y)) / LLen, 0, 1);
     Result := Min(Result, P.Distance(TPointF.Create(A.X + (B.X - A.X) * T, A.Y + (B.Y - A.Y) * T)));
   end;
+end;
+
+function TACLFlowLink.IntersectsRect(const R: TRectF): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (System.Length(Points) = 0) or (Bounds.Right < R.Left) or (Bounds.Left > R.Right) or
+    (Bounds.Bottom < R.Top) or (Bounds.Top > R.Bottom)
+  then
+    Exit;
+  if System.Length(Points) = 1 then
+    Exit(R.Contains(Points[0]));
+  for I := 0 to High(Points) - 1 do
+    if SegmentHitsRect(Points[I], Points[I + 1], R) then
+      Exit(True);
 end;
 
 function TACLFlowLink.GetAnimation: TACLFlowLinkAnimation;
