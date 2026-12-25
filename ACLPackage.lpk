@@ -318,6 +318,14 @@
         <UnitName Value="ACL.UI.Controls.Category"/>
       </Item>
       <Item>
+        <Filename Value="Visual/ACL.UI.Controls.ChatControls.pas"/>
+        <UnitName Value="ACL.UI.Controls.ChatControls"/>
+      </Item>
+      <Item>
+        <Filename Value="Visual/ACL.UI.Controls.ChatView.pas"/>
+        <UnitName Value="ACL.UI.Controls.ChatView"/>
+      </Item>
+      <Item>
         <Filename Value="Visual/ACL.UI.Controls.CheckComboBox.pas"/>
         <UnitName Value="ACL.UI.Controls.CheckComboBox"/>
       </Item>
@@ -352,6 +360,18 @@
       <Item>
         <Filename Value="Visual/ACL.UI.Controls.DropDown.pas"/>
         <UnitName Value="ACL.UI.Controls.DropDown"/>
+      </Item>
+      <Item>
+        <Filename Value="Visual/ACL.UI.Controls.FlowDiagram.pas"/>
+        <UnitName Value="ACL.UI.Controls.FlowDiagram"/>
+      </Item>
+      <Item>
+        <Filename Value="Visual/ACL.UI.Controls.FlowDiagram.Types.pas"/>
+        <UnitName Value="ACL.UI.Controls.FlowDiagram.Types"/>
+      </Item>
+      <Item>
+        <Filename Value="Visual/ACL.UI.Controls.FlowPalette.pas"/>
+        <UnitName Value="ACL.UI.Controls.FlowPalette"/>
       </Item>
       <Item>
         <Filename Value="Visual/ACL.UI.Controls.GroupBox.pas"/>
