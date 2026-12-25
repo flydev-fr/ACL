@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Types, Math, dynlibs, LCLType, LMessages, LCLProc, Controls, Forms, Graphics, LCLMessageGlue,
-  LazUTF8, gtk4, Gtk4Proc, Gtk4Objects;
+  LazUTF8, gtk4, Gtk4Proc, Gtk4Stats, Gtk4Objects;
 
 type
   TGtk4Window = class;
@@ -162,6 +162,7 @@ var
   FEventHooks: array of TGtk4EventHook;
   FHandles: TFPList;
   FHiddenCheck: Cardinal;
+  FSnapshotDepth: Integer;
   FX11Display: Pointer;
   FX11Root: PtrUInt;
   FX11State: Integer;
@@ -293,7 +294,12 @@ procedure LCLWidgetSnapshot(AWidget: PGtkWidget; ASnapshot: PGtkSnapshot); cdecl
 var
   LChild: PGtkWidget;
   LHandle: TGtk4Widget;
+  LStart: Int64;
 begin
+  LStart := 0;
+  if FSnapshotDepth = 0 then
+    LStart := Gtk4Tick;
+  Inc(FSnapshotDepth);
   LHandle := PGtk4LCLWidget(AWidget)^.Handle;
   if LHandle <> nil then
     try
@@ -308,6 +314,9 @@ begin
       gtk_widget_snapshot_child(AWidget, LChild, ASnapshot);
     LChild := gtk_widget_get_next_sibling(LChild);
   end;
+  Dec(FSnapshotDepth);
+  if FSnapshotDepth = 0 then
+    Gtk4Tock(gkSnapshot, LStart);
 end;
 
 procedure LCLWidgetDispose(AObject: PGObject); cdecl;
@@ -746,6 +755,8 @@ begin
   if (AType = GDK_MOTION_NOTIFY) and ((Gtk4MouseDown <> nil) or (Gtk4Capture <> nil)) and
     (Gtk4PointerWindow = AWindow) and (Gtk4PointerPos.X = LPoint.X) and (Gtk4PointerPos.Y = LPoint.Y) then
     Exit(True);
+  if AType = GDK_MOTION_NOTIFY then
+    Gtk4Count(gcMotionOut);
   Result := True;
   Gtk4PointerWindow := AWindow;
   Gtk4PointerPos := LPoint;
@@ -914,14 +925,21 @@ begin
 end;
 
 function WindowEvent(AController: PGtkEventController; AEvent: PGdkEvent; AData: gpointer): gboolean; cdecl;
+var
+  LStart: Int64;
 begin
   Result := 0;
+  LStart := Gtk4Tick;
+  Gtk4Count(gcEvents);
+  if gdk_event_get_event_type(AEvent) = GDK_MOTION_NOTIFY then
+    Gtk4Count(gcMotionIn);
   try
     if Gtk4ProcessEvent(TGtk4Window(AData), AEvent) then
       Result := 1;
   except
     Gtk4HandleException;
   end;
+  Gtk4Tock(gkEvent, LStart);
 end;
 
 procedure WindowPointerLeave(AController: PGtkEventController; AData: gpointer); cdecl;
@@ -1098,6 +1116,7 @@ var
   LPass: Boolean;
   LWindow: TGtk4Window;
 begin
+  Gtk4Count(gcCaptures);
   Result := cairo_image_surface_create(CAIRO_FORMAT_RGB24, Max(1, ARect.Right - ARect.Left), Max(1, ARect.Bottom - ARect.Top));
   if FHandles = nil then
     Exit;
@@ -1215,6 +1234,7 @@ end;
 
 procedure TGtk4Widget.Invalidate;
 begin
+  Gtk4Count(gcInvalidates);
   FNeedsPaint := True;
   if FWidget <> nil then
     gtk_widget_queue_draw(FWidget);
@@ -1253,8 +1273,12 @@ var
   LContext: TGtk4DeviceContext;
   LErase: TLMEraseBkgnd;
   LPaint: TLMPaint;
+  LStart: Int64;
   LStruct: TPaintStruct;
 begin
+  Gtk4Count(gcPaints);
+  Gtk4Count(gcPixels, Int64(AWidth) * AHeight);
+  LStart := Gtk4Tick;
   LContext := TGtk4DeviceContext.Create(ACairo, FWidget, AWidth, AHeight);
   try
     LContext.Owner := Self;
@@ -1277,6 +1301,7 @@ begin
     DeliverMessage(LPaint);
   finally
     LContext.Free;
+    Gtk4Tock(gkHandler, LStart);
   end;
 end;
 
@@ -1827,6 +1852,7 @@ begin
   begin
     gtk_widget_set_visible(FWidget, 1);
     gtk_window_present(FWindow);
+    Gtk4StatsWatchClock(gtk_widget_get_frame_clock(PGtkWidget(FWindow)));
     if X11Ready and (FPlaceTimer = 0) then
     begin
       FPlaceTicks := 0;

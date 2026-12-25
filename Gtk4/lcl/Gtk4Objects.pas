@@ -5,7 +5,7 @@ unit Gtk4Objects;
 interface
 
 uses
-  Classes, SysUtils, Types, Math, FPImage, LCLType, GraphType, IntfGraphics, gtk4, Gtk4Proc;
+  Classes, SysUtils, Types, Math, FPImage, LCLType, GraphType, IntfGraphics, gtk4, Gtk4Proc, Gtk4Stats;
 
 type
   TGtk4GdiObject = class
@@ -573,6 +573,8 @@ begin
   Width := Max(AWidth, 0);
   Height := Max(AHeight, 0);
   Depth := ADepth;
+  Gtk4Count(gcSurfaces);
+  Gtk4Count(gcSurfacePixels, Int64(Max(Width, 1)) * Max(Height, 1));
   if Depth = 32 then
     Surface := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, Max(Width, 1), Max(Height, 1))
   else
@@ -652,6 +654,7 @@ begin
   if FContexts = nil then
     FContexts := TFPList.Create;
   FContexts.Add(Self);
+  Gtk4Count(gcContexts);
   FWidget := AWidget;
   FBkColor := $FFFFFF;
   FBkMode := TRANSPARENT;
@@ -1380,6 +1383,7 @@ procedure TGtk4DeviceContext.DrawSurface(ASurface: Pcairo_surface_t; X, Y, AWidt
 begin
   if (ASurface = nil) or (AWidth = 0) or (AHeight = 0) or (ASrcWidth = 0) or (ASrcHeight = 0) then
     Exit;
+  Gtk4Count(gcBlits);
   cairo_surface_flush(ASurface);
   cairo_save(FCairo);
   cairo_translate(FCairo, X, Y);
@@ -1398,6 +1402,7 @@ function TGtk4DeviceContext.GetLayout: PPangoLayout;
 begin
   if FLayout = nil then
   begin
+    Gtk4Count(gcLayouts);
     FLayout := pango_cairo_create_layout(FCairo);
     pango_cairo_context_set_font_options(pango_layout_get_context(FLayout), Gtk4FontOptions);
     FLayoutFont := nil;

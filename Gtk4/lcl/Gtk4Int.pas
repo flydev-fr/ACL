@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, Types, Math, dynlibs,
   InterfaceBase, LCLType, LCLProc, LMessages, LCLPlatformDef, LCLMessageGlue, Controls, Forms, Graphics, GraphType,
-  gtk4, Gtk4Proc, Gtk4Objects, Gtk4Widgets;
+  gtk4, Gtk4Proc, Gtk4Stats, Gtk4Objects, Gtk4Widgets;
 
 type
   TGtk4Timer = class
@@ -280,16 +280,20 @@ end;
 
 function TimerCallback(AData: gpointer): gboolean; cdecl;
 var
+  LStart: Int64;
   LTimer: TGtk4Timer;
 begin
   Result := 1;
   LTimer := TGtk4Timer(AData);
+  Gtk4Count(gcTimers);
+  LStart := Gtk4Tick;
   try
     if (Gtk4WidgetSet <> nil) and (Gtk4WidgetSet.FTimers.IndexOf(LTimer) >= 0) and Assigned(LTimer.Proc) then
       LTimer.Proc();
   except
     Gtk4HandleException;
   end;
+  Gtk4Tock(gkTimer, LStart);
 end;
 
 function PostedMessageCallback(AData: gpointer): gboolean; cdecl;
@@ -394,6 +398,7 @@ begin
   if gtk_init_check() = 0 then
     raise EInterfaceCritical.Create('GTK 4 could not open a display');
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
+  Gtk4StatsStart;
   ScreenInfo.PixelsPerInchX := Gtk4LogicalDpi;
   ScreenInfo.PixelsPerInchY := Gtk4LogicalDpi;
   ScreenInfo.ColorDepth := 32;
