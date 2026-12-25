@@ -111,6 +111,7 @@ type
     FReadOnly: TACLCheckBox;
     FRender: TACLButton;
     FRouting: TACLButton;
+    FDragButton: TACLButton;
     FRun: TDictionary<string, TRunInfo>;
     FRunStart: Int64;
     FRunTimer: TACLTimer;
@@ -188,6 +189,7 @@ type
     procedure HandlerRender(Sender: TObject);
     procedure HandlerReset(Sender: TObject);
     procedure HandlerRouting(Sender: TObject);
+    procedure HandlerBackgroundDrag(Sender: TObject);
     procedure HandlerRun(Sender: TObject);
     procedure HandlerRunTimer(Sender: TObject);
     procedure HandlerSave(Sender: TObject);
@@ -426,6 +428,7 @@ begin
   FGlow := NewCheckBox(LBar, 'Glow', HandlerGlow, 58);
   FRouting := NewButton(LBar, 'Routing: curved', HandlerRouting, 130);
   FPaletteButton := NewButton(LBar, 'Palette: wide', HandlerPalette, 110);
+  FDragButton := NewButton(LBar, 'Drag: select', HandlerBackgroundDrag, 110);
 
   FStatus := TACLLabel.Create(Self);
   FStatus.AutoSize := False;
@@ -1806,6 +1809,20 @@ begin
 end;
 
 {$ENDREGION}
+
+procedure TOrchestrationPage.HandlerBackgroundDrag(Sender: TObject);
+begin
+  if FFlow.BackgroundDrag = fbdSelect then
+  begin
+    FFlow.BackgroundDrag := fbdPan;
+    FDragButton.Caption := 'Drag: pan';
+  end
+  else
+  begin
+    FFlow.BackgroundDrag := fbdSelect;
+    FDragButton.Caption := 'Drag: select';
+  end;
+end;
 
 procedure TOrchestrationPage.HandlerRouting(Sender: TObject);
 begin
