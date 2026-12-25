@@ -14,6 +14,7 @@ function Gtk4WinClientOrigin(AWindow: PtrUInt; out AX, AY: LongInt): Boolean;
 function Gtk4WinCursorPos(out APoint: TPoint): Boolean;
 function Gtk4WinLogicalDpi: Integer;
 procedure Gtk4WinMoveClient(AWindow: PtrUInt; AX, AY: LongInt);
+procedure Gtk4WinNoActivate(AWindow: PtrUInt);
 function Gtk4WinPrimaryScale: Integer;
 procedure Gtk4WinSetTopMost(AWindow: PtrUInt; AValue: Boolean);
 function Gtk4WinSurfaceHandle(ASurface: PGdkSurface): PtrUInt;
@@ -132,6 +133,32 @@ begin
     Exit;
   Windows.SetWindowPos(HWND(AWindow), 0, AX - (LPoint.X - LRect.Left), AY - (LPoint.Y - LRect.Top), 0, 0,
     SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE);
+end;
+
+const
+  NoActivateProp = 'LclGtk4NoActivate';
+
+function NoActivateProc(AWindow: HWND; AMsg: UINT; AWParam: WPARAM; ALParam: LPARAM): LRESULT; stdcall;
+var
+  LProc: WNDPROC;
+begin
+  LProc := WNDPROC(GetPropW(AWindow, NoActivateProp));
+  if AMsg = WM_MOUSEACTIVATE then
+    Exit(MA_NOACTIVATE);
+  if AMsg = WM_NCDESTROY then
+  begin
+    SetWindowLongPtrW(AWindow, GWLP_WNDPROC, PtrInt(LProc));
+    RemovePropW(AWindow, NoActivateProp);
+  end;
+  Result := CallWindowProcW(LProc, AWindow, AMsg, AWParam, ALParam);
+end;
+
+procedure Gtk4WinNoActivate(AWindow: PtrUInt);
+begin
+  if (AWindow = 0) or (GetPropW(HWND(AWindow), NoActivateProp) <> 0) then
+    Exit;
+  SetPropW(HWND(AWindow), NoActivateProp, HANDLE(GetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC)));
+  SetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC, PtrInt(@NoActivateProc));
 end;
 
 procedure Gtk4WinSetTopMost(AWindow: PtrUInt; AValue: Boolean);

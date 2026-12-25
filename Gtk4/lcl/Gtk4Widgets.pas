@@ -1993,6 +1993,11 @@ begin
   end;
   gtk_widget_set_visible(FWidget, 1);
   UpdatePlacement;
+  {$IFDEF MSWINDOWS}
+  gtk_widget_realize(PGtkWidget(FPopover));
+  if gtk_native_get_surface(PGtkNative(FPopover)) <> nil then
+    Gtk4WinNoActivate(Gtk4WinSurfaceHandle(gtk_native_get_surface(PGtkNative(FPopover))));
+  {$ENDIF}
   gtk_widget_set_visible(PGtkWidget(FPopover), 1);
   gtk_popover_present(FPopover);
 end;
