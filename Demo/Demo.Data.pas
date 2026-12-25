@@ -3,9 +3,9 @@ unit Demo.Data;
 interface
 
 uses
-  System.Classes,
-  System.Generics.Collections,
-  System.SysUtils,
+  {System.}Classes,
+  {System.}Generics.Collections,
+  {System.}SysUtils,
   ACL.FileFormats.CSV,
   ACL.SQLite3;
 

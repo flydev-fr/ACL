@@ -3,13 +3,13 @@ unit Demo.Page.Graphics;
 interface
 
 uses
-  System.Classes,
-  System.Math,
-  System.SysUtils,
-  System.Types,
+  {System.}Classes,
+  {System.}Math,
+  {System.}SysUtils,
+  {System.}Types,
   System.UITypes,
-  Vcl.Controls,
-  Vcl.Graphics,
+  {Vcl.}Controls,
+  {Vcl.}Graphics,
   ACL.Graphics.Ex,
   ACL.Timers,
   ACL.UI.Application,

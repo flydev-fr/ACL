@@ -3,12 +3,12 @@ unit Demo.Main;
 interface
 
 uses
-  System.Classes,
-  System.SysUtils,
-  System.Types,
-  Vcl.Controls,
-  Vcl.Forms,
-  Vcl.Menus,
+  {System.}Classes,
+  {System.}SysUtils,
+  {System.}Types,
+  {Vcl.}Controls,
+  {Vcl.}Forms,
+  {Vcl.}Menus,
   ACL.FileFormats.INI,
   ACL.FileFormats.XML,
   ACL.Threading,

@@ -3,13 +3,18 @@ unit Demo.Page.Assistant;
 interface
 
 uses
-  Winapi.Windows,
-  System.Classes,
-  System.Math,
-  System.SysUtils,
-  System.Types,
-  Vcl.Controls,
-  Vcl.Forms,
+{$IFDEF FPC}
+  LCLIntf,
+  LCLType,
+{$ELSE}
+  {Winapi.}Windows,
+{$ENDIF}
+  {System.}Classes,
+  {System.}Math,
+  {System.}SysUtils,
+  {System.}Types,
+  {Vcl.}Controls,
+  {Vcl.}Forms,
   ACL.Timers,
   ACL.UI.Application,
   ACL.UI.Controls.Base,
@@ -117,11 +122,11 @@ const
   // The answer of "Seven calls": French, with words in parentheses and in brackets,
   // some of them bold or links. A "(" must stay with the word that follows it.
   BatchAnswer =
-    'Les sept albums de **Belye Nochi** ont '#$E9't'#$E9' lus. L''album Sever 4 (le plus fourni, ' +
-    '26 titres) et l''album Tayga 3 (22 titres, pochette '#$E0' ' +
+    'Les sept albums de **Belye Nochi** ont '#$00E9't'#$00E9' lus. L''album Sever 4 (le plus fourni, ' +
+    '26 titres) et l''album Tayga 3 (22 titres, pochette '#$00E0' ' +
     'retrouver) sont complets, ainsi que Rassvet 4 (21 titres) et le coffret ' +
     'Volna 1 (**20 titres**, deux disques, [livret](https://example.com/livret)). ' +
-    'Deux albums [voir la liste (compl'#$E8'te)] restent '#$E0' noter (Zima 1, ' +
+    'Deux albums [voir la liste (compl'#$00E8'te)] restent '#$00E0' noter (Zima 1, ' +
     'Ogni 4).';
   BatchCalls = 7;
 

@@ -3,19 +3,25 @@ unit Demo.Page.Orchestration;
 interface
 
 uses
-  Winapi.Messages,
-  Winapi.Windows,
-  System.Classes,
-  System.Generics.Collections,
-  System.Math,
-  System.StrUtils,
-  System.SysUtils,
-  System.TypInfo,
-  System.Types,
+{$IFDEF FPC}
+  LCLIntf,
+  LCLType,
+  LMessages,
+{$ELSE}
+  {Winapi.}Windows,
+{$ENDIF}
+  {Winapi.}Messages,
+  {System.}Classes,
+  {System.}Generics.Collections,
+  {System.}Math,
+  {System.}StrUtils,
+  {System.}SysUtils,
+  {System.}TypInfo,
+  {System.}Types,
   System.UITypes,
-  Vcl.Controls,
-  Vcl.Forms,
-  Vcl.Menus,
+  {Vcl.}Controls,
+  {Vcl.}Forms,
+  {Vcl.}Menus,
   ACL.Threading,
   ACL.Timers,
   ACL.UI.Application,
@@ -1241,7 +1247,7 @@ end;
 
 procedure TOrchestrationPage.UpdateRenderCaption;
 const
-  Names: array[TACLFlowRenderMode] of string = ('auto', 'GDI+', 'Direct2D');
+  Names: array[TACLFlowRenderMode] of string = ('auto', {$IFDEF FPC}'Cairo'{$ELSE}'GDI+'{$ENDIF}, 'Direct2D');
 begin
   if FFlow.RenderMode = frmDefault then
     FRender.Caption := Format('Render: auto (%s)', [Names[FFlow.ActiveRenderMode]])
@@ -1408,7 +1414,7 @@ end;
 
 procedure TOrchestrationPage.TestHint(const ATarget: string);
 var
-  LInfo: Vcl.Controls.THintInfo;
+  LInfo: {Vcl.}Controls.THintInfo;
   LPoint: TPoint;
 begin
   if not TestPoint(ATarget, LPoint) then
@@ -1491,7 +1497,7 @@ const
   ArrowNames: array[TACLFlowLinkArrow] of string = ('triangle', 'open', 'dot', 'none');
   MotionNames: array[TACLFlowAnimationMode] of string = ('system', 'always', 'never');
   RenderNames: array[TACLFlowRenderMode] of string = ('auto', 'gdip', 'd2d');
-  RenderTitles: array[TACLFlowRenderMode] of string = ('auto', 'GDI+', 'Direct2D');
+  RenderTitles: array[TACLFlowRenderMode] of string = ('auto', {$IFDEF FPC}'Cairo'{$ELSE}'GDI+'{$ENDIF}, 'Direct2D');
   RoutingNames: array[TACLFlowLinkRouting] of string = ('curved', 'orthogonal');
 var
   LAnimation: TACLFlowLinkAnimation;
@@ -1557,10 +1563,17 @@ begin
   else if LName = 'focus' then
   begin
     // The demo is not the active program during a test: the focus is set for its thread only.
+  {$IFDEF FPC}
     if LValue = 'palette' then
-      Winapi.Windows.SetFocus(FPalette.Handle)
+      LCLIntf.SetFocus(FPalette.Handle)
     else
-      Winapi.Windows.SetFocus(FFlow.Handle);
+      LCLIntf.SetFocus(FFlow.Handle);
+  {$ELSE}
+    if LValue = 'palette' then
+      {Winapi.}Windows.SetFocus(FPalette.Handle)
+    else
+      {Winapi.}Windows.SetFocus(FFlow.Handle);
+  {$ENDIF}
   end
   else if LName = 'motion' then
   begin
@@ -1728,7 +1741,7 @@ begin
       raise Exception.CreateFmt('nothing called %s', [LValue]);
     Log(Format('Orchestration: right click posted to the canvas at %d, %d (%s).', [LPoint.X, LPoint.Y, LValue]));
     PostMessage(FFlow.Handle, WM_RBUTTONDOWN, MK_RBUTTON, MakeLParam(LPoint.X, LPoint.Y));
-    PostMessage(FFlow.Handle, WM_RBUTTONUP, 0, MakeLParam(LPoint.X, LPoint.Y));
+    PostMessage(FFlow.Handle, {$IFDEF FPC}LM_RBUTTONUP{$ELSE}WM_RBUTTONUP{$ENDIF}, 0, MakeLParam(LPoint.X, LPoint.Y));
   end
   else if LName = 'where' then
   begin

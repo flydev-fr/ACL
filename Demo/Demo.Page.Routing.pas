@@ -3,10 +3,10 @@ unit Demo.Page.Routing;
 interface
 
 uses
-  System.Classes,
-  System.SysUtils,
-  System.Types,
-  Vcl.Controls,
+  {System.}Classes,
+  {System.}SysUtils,
+  {System.}Types,
+  {Vcl.}Controls,
   ACL.UI.Controls.Base,
   ACL.UI.Controls.BindingDiagram,
   ACL.UI.Controls.BindingDiagram.SubClass,
