@@ -3,18 +3,50 @@ unit Demo.Pages;
 interface
 
 uses
-  System.Classes,
-  System.Generics.Collections,
-  System.SysUtils,
-  Vcl.Controls,
-  Vcl.Forms,
+  {System.}Classes,
+  {System.}Generics.Collections,
+  {System.}SysUtils,
+  {Vcl.}Controls,
+  {Vcl.}Forms,
   ACL.FileFormats.INI,
   ACL.UI.Application,
+{$IFDEF FPC}
+  ACL.UI.Controls.Base,
+{$ENDIF}
   ACL.UI.Controls.Labels,
   ACL.UI.Controls.TabControl,
   ACL.Utils.DPIAware;
 
 type
+{$IFDEF FPC}
+
+  { TDemoControlHelper }
+
+  TDemoControlHelper = class helper(TACLControlHelper) for TControl
+  strict private
+    procedure SetAlignWithMargins(AValue: Boolean);
+  public
+    property AlignWithMargins: Boolean write SetAlignWithMargins;
+  end;
+
+  { TDemoCustomControlHelper }
+
+  TDemoCustomControlHelper = class helper for TACLCustomControl
+  strict private
+    procedure SetAlignWithMargins(AValue: Boolean);
+  public
+    property AlignWithMargins: Boolean write SetAlignWithMargins;
+  end;
+
+  { TDemoGraphicControlHelper }
+
+  TDemoGraphicControlHelper = class helper for TACLGraphicControl
+  strict private
+    procedure SetAlignWithMargins(AValue: Boolean);
+  public
+    property AlignWithMargins: Boolean write SetAlignWithMargins;
+  end;
+{$ENDIF}
 
   { IDemoShell }
 
@@ -79,6 +111,45 @@ var
   DemoShell: IDemoShell;
 
 implementation
+
+{$IFDEF FPC}
+
+{ TDemoControlHelper }
+
+procedure TDemoControlHelper.SetAlignWithMargins(AValue: Boolean);
+var
+  LMargins: TACLMargins;
+begin
+  if not TACLControls.GetMargins(Self, LMargins) then
+  begin
+    if AValue then
+      BorderSpacing.Around := TACLMargins.Default
+    else
+      BorderSpacing.Around := 0;
+  end;
+end;
+
+{ TDemoCustomControlHelper }
+
+procedure TDemoCustomControlHelper.SetAlignWithMargins(AValue: Boolean);
+begin
+  if AValue then
+    Margins.All := TACLMargins.Default
+  else
+    Margins.All := 0;
+end;
+
+{ TDemoGraphicControlHelper }
+
+procedure TDemoGraphicControlHelper.SetAlignWithMargins(AValue: Boolean);
+begin
+  if AValue then
+    Margins.All := TACLMargins.Default
+  else
+    Margins.All := 0;
+end;
+
+{$ENDIF}
 
 { TDemoPage }
 

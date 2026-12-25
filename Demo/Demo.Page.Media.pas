@@ -3,14 +3,14 @@ unit Demo.Page.Media;
 interface
 
 uses
-  System.Classes,
-  System.Generics.Collections,
+  {System.}Classes,
+  {System.}Generics.Collections,
   System.IOUtils,
-  System.SysUtils,
-  System.Types,
+  {System.}SysUtils,
+  {System.}Types,
   System.UITypes,
-  Vcl.Controls,
-  Vcl.Menus,
+  {Vcl.}Controls,
+  {Vcl.}Menus,
   ACL.Classes.StringList,
   ACL.Threading,
   ACL.Threading.Pool,

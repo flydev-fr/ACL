@@ -3,18 +3,23 @@ unit Demo.Page.Tools;
 interface
 
 uses
-  Winapi.Windows,
-  System.Classes,
-  System.Generics.Collections,
+{$IFDEF FPC}
+  LCLIntf,
+  LCLType,
+{$ELSE}
+  {Winapi.}Windows,
+{$ENDIF}
+  {System.}Classes,
+  {System.}Generics.Collections,
   System.IOUtils,
-  System.Math,
-  System.SysUtils,
-  System.Types,
-  System.Variants,
-  Vcl.Controls,
-  Vcl.Forms,
-  Vcl.Menus,
-  Vcl.StdCtrls,
+  {System.}Math,
+  {System.}SysUtils,
+  {System.}Types,
+  {System.}Variants,
+  {Vcl.}Controls,
+  {Vcl.}Forms,
+  {Vcl.}Menus,
+  {Vcl.}StdCtrls,
   ACL.Expressions,
   ACL.Expressions.Math,
   ACL.Hashes,
@@ -26,7 +31,9 @@ uses
   ACL.Utils.Common,
   ACL.Utils.FileSystem.Watcher,
   ACL.Web,
+{$IFNDEF FPC}
   ACL.Web.Http,
+{$ENDIF}
   ACL.UI.Controls.Base,
   ACL.UI.Controls.Buttons,
   ACL.UI.Controls.ComboBox,
@@ -211,7 +218,9 @@ begin
 
   BuildBytes(AddSection('Bytes'));
   BuildCalculator(AddSection('Calculator'));
+{$IFNDEF FPC}
   BuildWeb(AddSection('Web'));
+{$ENDIF}
   BuildFiles(AddSection('Files'));
   BuildHistory(AddSection('History'));
   BuildShell(AddSection('Shell'));
@@ -348,7 +357,9 @@ begin
   FTray := TACLTrayIcon.Create(Self);
   FTray.ID := 'ACLDemo';
   FTray.Hint := 'ACL Demo';
+{$IFNDEF FPC}
   FTray.Icon.Handle := LoadIcon(0, IDI_INFORMATION);
+{$ENDIF}
   FTray.PopupMenu := FTrayMenu;
   FTray.OnClick := HandlerTrayClick;
 
@@ -368,7 +379,7 @@ begin
   FLanguage := TACLComboBox.Create(Self);
   FLanguage.Mode := cbmList;
   FLanguage.Items.Add('English');
-  FLanguage.Items.Add('Fran'#$E7'ais');
+  FLanguage.Items.Add('Fran'#$00E7'ais');
   FLanguage.OnChange := HandlerLanguage;
   AddRow(AParent, 'Language', FLanguage);
 
@@ -499,10 +510,13 @@ begin
 end;
 
 procedure TToolsPage.HandlerFetch(Sender: TObject);
+{$IFNDEF FPC}
 var
   LAccept: THttpAcceptProc;
   LComplete: TProc<TACLWebErrorInfo>;
+{$ENDIF}
 begin
+{$IFNDEF FPC}
   if FHttpTask <> 0 then
     Exit; // one request at a time
   FHttpHex.Data := nil;
@@ -536,6 +550,7 @@ begin
     OnData(FHttpBody).
     OnComplete(LComplete, True).
     Run;
+{$ENDIF}
 end;
 
 procedure TToolsPage.HandlerHexSelect(Sender: TObject);
@@ -552,7 +567,8 @@ end;
 procedure TToolsPage.HandlerIpcSend(Sender: TObject);
 begin
   // Send reaches this process too.
-  TACLIPCHub.Send(FIpcCommand, Format('Hello from process %d', [GetCurrentProcessId]));
+  TACLIPCHub.Send(FIpcCommand, Format('Hello from process %d',
+    [{$IFDEF FPC}GetProcessID{$ELSE}GetCurrentProcessId{$ENDIF}]));
 end;
 
 procedure TToolsPage.HandlerLanguage(Sender: TObject);
@@ -560,8 +576,8 @@ const
   Files: array[0..1] of string = (
     '[File]'#13#10'Name=English'#13#10'LangId=1033'#13#10 +
     '[Demo]'#13#10'Greeting=Good morning. This line comes from the English file.'#13#10,
-    '[File]'#13#10'Name=Fran'#$E7'ais'#13#10'LangId=1036'#13#10 +
-    '[Demo]'#13#10'Greeting=Bonjour. Cette ligne vient du fichier fran'#$E7'ais.'#13#10);
+    '[File]'#13#10'Name=Fran'#$00E7'ais'#13#10'LangId=1036'#13#10 +
+    '[Demo]'#13#10'Greeting=Bonjour. Cette ligne vient du fichier fran'#$00E7'ais.'#13#10);
 var
   LBytes: TBytes;
   LStream: TMemoryStream;

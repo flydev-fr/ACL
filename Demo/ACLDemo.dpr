@@ -1,9 +1,16 @@
 program ACLDemo;
 
+{$IFNDEF FPC}
 {$R ACLDemo.res}
+{$ENDIF}
 
 uses
-  Vcl.Forms,
+{$IFDEF FPC}
+  cthreads,
+  Interfaces,
+  ACL.SQLite3 in '../Base/ACL.SQLite3.pas',
+{$ENDIF}
+  {Vcl.}Forms,
   Demo.Pages in 'Demo.Pages.pas',
   Demo.Data in 'Demo.Data.pas',
   Demo.Page.Media in 'Demo.Page.Media.pas',

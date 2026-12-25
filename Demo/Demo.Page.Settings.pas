@@ -3,11 +3,11 @@ unit Demo.Page.Settings;
 interface
 
 uses
-  System.Classes,
-  System.SysUtils,
+  {System.}Classes,
+  {System.}SysUtils,
   System.UITypes,
-  Vcl.Controls,
-  Vcl.Forms,
+  {Vcl.}Controls,
+  {Vcl.}Forms,
   ACL.Threading,
   ACL.UI.Application,
   ACL.UI.Controls.Base,
