@@ -213,6 +213,9 @@ type
   strict private
     FAutoDetectUrls: Boolean;
     FText: TACLTextLayout;
+  {$IFDEF FPC}
+    procedure CMFontChanged(var Message: TMessage); message CM_FONTCHANGED;
+  {$ENDIF}
     procedure CMTextChanged(var Message: TMessage); message CM_TEXTCHANGED;
     procedure SetAutoDetectUrls(AValue: Boolean);
   protected
@@ -755,6 +758,18 @@ begin
   FreeAndNil(FText);
   inherited;
 end;
+
+{$IFDEF FPC}
+procedure TACLFormattedLabel.CMFontChanged(var Message: TMessage);
+begin
+  if FText <> nil then
+  begin
+    FText.TargetDpi := FCurrentPPI;
+    FText.FlushCalculatedValues;
+  end;
+  inherited;
+end;
+{$ENDIF}
 
 procedure TACLFormattedLabel.CMTextChanged(var Message: TMessage);
 var
