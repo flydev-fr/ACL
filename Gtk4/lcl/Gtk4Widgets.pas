@@ -21,6 +21,7 @@ type
     FParent: TGtk4Widget;
     FWidget: PGtkWidget;
     procedure DropPaintNode;
+    procedure Hidden;
   protected
     procedure Allocated(AWidth, AHeight: Integer); virtual;
     procedure CreateWidget;
@@ -1167,8 +1168,24 @@ begin
   gtk_widget_set_sensitive(FWidget, Ord(AValue));
 end;
 
+procedure TGtk4Widget.Hidden;
+begin
+  if IsChildOf(Gtk4MouseDown, Self) then
+    Gtk4MouseDown := nil;
+  if IsChildOf(Gtk4Grab, Self) then
+    Gtk4Grab := nil;
+  if IsChildOf(Gtk4KeyTarget, Self) then
+    Gtk4KeyTarget := nil;
+  if IsChildOf(Gtk4Capture, Self) then
+    Gtk4SetCapture(nil);
+end;
+
 procedure TGtk4Widget.SetVisible(AValue: Boolean);
 begin
+  if not AValue then
+    Hidden;
+  if not Gtk4IsHandle(PtrUInt(Self)) then
+    Exit;
   gtk_widget_set_visible(FWidget, Ord(AValue));
   if (FParent <> nil) and (Gtk4AllocateDepth = 0) then
     gtk_widget_queue_allocate(FParent.FWidget);
@@ -1378,7 +1395,11 @@ begin
     gtk_window_present(FWindow);
   end
   else
-    gtk_widget_set_visible(PGtkWidget(FWindow), 0);
+  begin
+    Hidden;
+    if Gtk4IsHandle(PtrUInt(Self)) then
+      gtk_widget_set_visible(PGtkWidget(FWindow), 0);
+  end;
 end;
 
 procedure TGtk4Popup.CreateNative(const AParams: TCreateParams);
@@ -1491,6 +1512,9 @@ var
 begin
   if not AValue then
   begin
+    Hidden;
+    if not Gtk4IsHandle(PtrUInt(Self)) then
+      Exit;
     gtk_widget_set_visible(PGtkWidget(FPopover), 0);
     if Gtk4PointerWindow = Self then
       Gtk4PointerWindow := FOwner;

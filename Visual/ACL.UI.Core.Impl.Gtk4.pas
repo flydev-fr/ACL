@@ -162,7 +162,11 @@ type
 
   { TACLWSPopupWindow }
 
-  TACLWSPopupWindow = class(TACLWSAdvancedForm);
+  TACLWSPopupWindow = class(TACLWSAdvancedForm)
+  published
+    class function CreateHandle(const AWinControl: TWinControl;
+      const AParams: TCreateParams): TLCLHandle; override;
+  end;
 
   { TACLWSScrollingControl }
 
@@ -657,6 +661,17 @@ class function TACLWSPopupControl.CreateHandle(
   const AParams: TCreateParams): TLCLHandle;
 begin
   if (AParams.Style and WS_POPUP) = 0 then
+    Exit(inherited);
+  Result := TLCLHandle(TACLGtk4Popup.Create(AWinControl, AParams));
+end;
+
+{ TACLWSPopupWindow }
+
+class function TACLWSPopupWindow.CreateHandle(
+  const AWinControl: TWinControl;
+  const AParams: TCreateParams): TLCLHandle;
+begin
+  if (csDesigning in AWinControl.ComponentState) or ((AParams.Style and WS_CHILD) <> 0) then
     Exit(inherited);
   Result := TLCLHandle(TACLGtk4Popup.Create(AWinControl, AParams));
 end;
