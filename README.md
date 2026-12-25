@@ -42,7 +42,7 @@ Builds and a short video of the demo: https://github.com/flydev-fr/ACL/releases/
 | FPC 3.3.1, Lazarus trunk | Linux x86_64, Gtk2 | builds, demo checked on three pages |
 | FPC 3.3.1 | Linux x86_64, GTK 4 (X11) | experimental, demo checked on all pages under WSLg |
 
-FPC 3.2.x cannot compile ACL. GTK 3 is supported upstream and was not tried here. ACL with FPC on Windows is not supported.
+FPC 3.2.x cannot compile ACL. GTK 3 is supported upstream and was not tried here. ACL with FPC on Windows works on GTK 4 only, on branch `gtk4-win` (see the end of this page).
 
 ## What is in `Gtk4/`
 
@@ -79,3 +79,30 @@ The Gtk2 and Delphi builds are unchanged: `lazbuild --ws=gtk2 ACLPackage.lpk` th
 + Not implemented: tray icon, drag and drop with other applications, shell icons, stay-on-top, native menus.
 + System colours are a fixed light palette.
 + The bindings come from GTK 4.22 headers: a function newer than the installed GTK fails at link time if it is called.
+
+## Windows x86_64 on GTK 4 (branch `gtk4-win`)
+
+The same widget set and ACL also build for Windows, cross-compiled from Linux, against the GTK 4.22 of MSYS2 (`ucrt64`). The demo was checked on all eight pages on Windows 11 at 125 %.
+
+The scripts expect a win64 cross compiler built from the same FPC sources in `~/fpc331/cross-win64` (`make crossall` and `make crossinstall` with `OS_TARGET=win64 CPU_TARGET=x86_64`). They compile the LCL base units for win64 themselves, into `~/lcl-win64-units`.
+
+```sh
+bash Gtk4/lcl/build-win64.sh        # the widget set and lcltest.exe
+bash Gtk4/acl-build-win64.sh        # the ACL units and acltest.exe
+bash Gtk4/acl-build-win64.sh demo   # ACLDemo.exe
+```
+
+Output goes to `~/lcl-gtk4-win64-build` and `~/acl-gtk4-win64-build`. To run a program, put the MSYS2 `ucrt64\bin` folder on `PATH`; the demo also needs `sqlite3.dll` beside it.
+
+How it is done:
+
++ Windows code of the widget set is in `Gtk4/lcl/Gtk4Platform.pas`: window positions and the work area through the window handle, monitor DPI, popups that do not take activation. Windows get the native frame (`GTK_CSD=0` unless the variable is set).
++ For ACL, `ACL.Config.inc` defines `ACL_FPC_WINDOWS` and removes `MSWINDOWS` when FPC targets Windows, so the library takes its LCL, Cairo and GLib code everywhere, as on Linux. `ACL_OS_WINDOWS` is set for both Delphi and FPC on Windows, for path rules, calling conventions and file extensions.
++ ACL scales itself from the monitor DPI; the LCL stays at 96.
+
+Limits on Windows, besides those above:
+
++ GTK draws with its Cairo renderer; on the test machine GTK 4.22.4 refused OpenGL and Vulkan for every program, its own demos included.
++ `GDK_SCALE` is ignored by GTK on Windows, so only scale 1 was tried (monitor at 125 %).
++ Stubbed: messages between running copies (`ACL.SimpleIPC`), shortcuts, running a program elevated, shutdown, drive change notification (the drive list is read once).
++ The title bar stays light in dark mode. The shell tree has no icons.
