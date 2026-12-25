@@ -12,6 +12,7 @@ uses
   Demo.Page.Routing in 'Demo.Page.Routing.pas',
   Demo.Page.Tools in 'Demo.Page.Tools.pas',
   Demo.Page.Assistant in 'Demo.Page.Assistant.pas',
+  Demo.Page.Orchestration in 'Demo.Page.Orchestration.pas',
   Demo.Page.Settings in 'Demo.Page.Settings.pas',
   Demo.Main in 'Demo.Main.pas';
 
