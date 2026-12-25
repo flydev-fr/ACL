@@ -110,6 +110,21 @@ def main(path):
             lines[i] = '  (* dropped, same name as a function: %s *)' % m.group(1)
             clashes += 1
     print('constants named like a function: %d dropped' % clashes)
+    boolean = re.compile(r'^  (\w+) = \(?\s*(TRUE|FALSE)\s*\)?;\s*$')
+    longs = {'  glong = Integer;': '  glong = {$IF Defined(MSWINDOWS)}Integer{$ELSE}NativeInt{$ENDIF};',
+             '  gulong = Cardinal;': '  gulong = {$IF Defined(MSWINDOWS)}Cardinal{$ELSE}NativeUInt{$ENDIF};'}
+    booleans = 0
+    for i, line in enumerate(lines):
+        m = boolean.match(line)
+        if m:
+            lines[i] = '  %s = %d;' % (m.group(1), 1 if m.group(2) == 'TRUE' else 0)
+            booleans += 1
+        elif re.match(r'^  (TRUE|FALSE) = ', line):
+            lines[i] = '  (* dropped, hides the Pascal constant: %s *)' % line.split(' = ')[0].strip()
+            booleans += 1
+        elif line in longs:
+            lines[i] = longs[line]
+    print('TRUE and FALSE constants: %d replaced' % booleans)
     with open(path, 'w', encoding='utf-8', newline='') as f:
         f.write(eol.join(lines))
     print('type declarations: %d moved' % moved)

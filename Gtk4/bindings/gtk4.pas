@@ -92,8 +92,8 @@ const
   (* G_STATIC_ASSERT ( expr ) _Static_assert ( expr , "Expression evaluates to false" ) *)
   (* G_STATIC_ASSERT_EXPR ( expr ) ( ( void ) sizeof ( char [ ( expr ) ? 1 : - 1 ] ) ) *)
   (* G_STRLOC __FILE__ ":" G_STRINGIFY ( __LINE__ ) *)
-  FALSE = (0);
-  TRUE = ( not FALSE);
+  (* dropped, hides the Pascal constant: FALSE *)
+  (* dropped, hides the Pascal constant: TRUE *)
   (* MAX ( a , b ) ( ( ( a ) > ( b ) ) ? ( a ) : ( b ) ) *)
   (* MIN ( a , b ) ( ( ( a ) < ( b ) ) ? ( a ) : ( b ) ) *)
   (* ABS ( a ) ( ( ( a ) < 0 ) ? - ( a ) : ( a ) ) *)
@@ -857,7 +857,7 @@ const
   G_PRIORITY_DEFAULT_IDLE = 200;
   G_PRIORITY_LOW = 300;
   (* dropped, same name as a function: G_SOURCE_REMOVE *)
-  G_SOURCE_CONTINUE = TRUE;
+  G_SOURCE_CONTINUE = 1;
   (* g_clear_handle_id ( tag_ptr , clear_func ) G_STMT_START { G_STATIC_ASSERT ( sizeof * ( tag_ptr ) == sizeof ( guint ) ) ; guint * _tag_ptr = ( guint * ) ( tag_ptr ) ; guint _handle_id ; _handle_id = * _tag_ptr ; if ( _handle_id > 0 ) { * _tag_ptr = 0 ; clear_func ( _handle_id ) ; } } G_STMT_END GLIB_AVAILABLE_MACRO_IN_2_56 *)
   (* G_UNICODE_COMBINING_MARK G_UNICODE_SPACING_MARK GLIB_DEPRECATED_MACRO_IN_2_30_FOR ( G_UNICODE_SPACING_MARK ) *)
   G_UNICHAR_MAX_DECOMPOSITION_LENGTH = 18;
@@ -4069,8 +4069,8 @@ const
   (* GDK_IS_EVENT_TYPE ( event , type ) ( gdk_event_get_event_type ( ( event ) ) == ( type ) ) *)
   GDK_PRIORITY_EVENTS = (G_PRIORITY_DEFAULT);
   GDK_PRIORITY_REDRAW = (G_PRIORITY_HIGH_IDLE+20);
-  GDK_EVENT_PROPAGATE = (FALSE);
-  GDK_EVENT_STOP = (TRUE);
+  GDK_EVENT_PROPAGATE = 0;
+  GDK_EVENT_STOP = 1;
   GDK_BUTTON_PRIMARY = (1);
   GDK_BUTTON_MIDDLE = (2);
   GDK_BUTTON_SECONDARY = (3);
@@ -10131,7 +10131,7 @@ type
   PPgchar = ^Pgchar;
   PPPgchar = ^PPgchar;
   gshort = Smallint;
-  glong = Integer;
+  glong = {$IF Defined(MSWINDOWS)}Integer{$ELSE}NativeInt{$ENDIF};
   Pglong = ^glong;
   gint = Integer;
   Pgint = ^gint;
@@ -10142,7 +10142,7 @@ type
   Pguchar = ^guchar;
   PPguchar = ^Pguchar;
   gushort = Word;
-  gulong = Cardinal;
+  gulong = {$IF Defined(MSWINDOWS)}Cardinal{$ELSE}NativeUInt{$ENDIF};
   Pgulong = ^gulong;
   guint = Cardinal;
   Pguint = ^guint;
