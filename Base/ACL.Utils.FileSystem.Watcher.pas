@@ -804,6 +804,52 @@ end;
 
 {$IFDEF FPC}
 
+{$IFDEF ACL_FPC_WINDOWS}
+
+function WinGetLogicalDrives: DWORD; stdcall;
+  external 'kernel32.dll' name 'GetLogicalDrives';
+function WinGetDriveType(APath: PWideChar): DWORD; stdcall;
+  external 'kernel32.dll' name 'GetDriveTypeW';
+
+constructor TACLDriveMonitor.Create;
+begin
+  FCurrent := TACLStringList.Create;
+  Changed;
+end;
+
+destructor TACLDriveMonitor.Destroy;
+begin
+  FreeAndNil(FCurrent);
+  inherited Destroy;
+end;
+
+procedure TACLDriveMonitor.Changed;
+var
+  LDrive: TACLDriveInfo;
+  LMask: DWORD;
+  I: Integer;
+begin
+  LMask := WinGetLogicalDrives;
+  for I := 0 to 25 do
+    if LMask and (DWORD(1) shl I) <> 0 then
+    begin
+      LDrive.Init(Chr(Ord('A') + I) + ':\');
+      if FCurrent.IndexOf(LDrive.Path) < 0 then
+      begin
+        case WinGetDriveType(PWideChar(UnicodeString(LDrive.Path))) of
+          2: LDrive.FType := dtRemovable;
+          3: LDrive.FType := dtFixed;
+        else
+          LDrive.FType := dtOther;
+        end;
+        FCurrent.Add(LDrive.Path);
+        TACLDriveManager.Changed(LDrive.Path, True, @LDrive);
+      end;
+    end;
+end;
+
+{$ELSE}
+
 constructor TACLDriveMonitor.Create;
 begin
   FCurrent := TACLStringList.Create;
@@ -868,6 +914,8 @@ begin
     g_list_free(LList);
   end;
 end;
+
+{$ENDIF}
 
 class procedure TACLDriveMonitor.Notify(Monitor: PGUnixMountMonitor; Data: TACLDriveMonitor);
 begin

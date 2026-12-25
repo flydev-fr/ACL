@@ -100,6 +100,8 @@ implementation
   {$I ACL.SimpleIPC.Impl.Win32.inc}
 {$ELSEIF DEFINED(LINUX)}
   {$I ACL.SimpleIPC.Impl.Unix.inc}
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
+  {$I ACL.SimpleIPC.Impl.Stub.inc}
 {$ENDIF}
 
 function SendDataToApplication(

@@ -238,7 +238,7 @@ end;
 
 class function TACLMathExpressionFactory.FunctionRound(AContext: TObject; AParams: TACLExpressionElements): Variant;
 begin
-  Result := Round(AParams[0].Evaluate(AContext));
+  Result := Round({$IFDEF ACL_FPC_WINDOWS}Double{$ENDIF}(AParams[0].Evaluate(AContext)));
 end;
 
 class function TACLMathExpressionFactory.FunctionSin(AContext: TObject; AParams: TACLExpressionElements): Variant;
@@ -248,7 +248,7 @@ end;
 
 class function TACLMathExpressionFactory.FunctionTrunc(AContext: TObject; AParams: TACLExpressionElements): Variant;
 begin
-  Result := Trunc(AParams[0].Evaluate(AContext));
+  Result := Trunc({$IFDEF ACL_FPC_WINDOWS}Double{$ENDIF}(AParams[0].Evaluate(AContext)));
 end;
 
 class function TACLMathExpressionFactory.OperatorAnd(AContext: TObject; AParams: TACLExpressionElements): Variant;

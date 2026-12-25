@@ -127,7 +127,7 @@ function acWndAlloc(AMethod: TWndMethod; const AClassName: string;
 begin
   if MainThreadID <> GetCurrentThreadId then
     raise EInvalidOperation.Create('Cannot create window in non-main thread');
-  Result := AllocateHWnd(AMethod);
+  Result := {$IFDEF ACL_FPC_WINDOWS}LCLIntf.{$ENDIF}AllocateHWnd(AMethod);
   if Result = 0 then
     raise ENotImplemented.Create('AllocateHWnd is not implemented for this platform');
 end;
@@ -140,7 +140,7 @@ end;
 procedure acWndFree(AWnd: TWndHandle);
 begin
   if AWnd <> 0 then
-    DeallocateHWnd(AWnd);
+    {$IFDEF ACL_FPC_WINDOWS}LCLIntf.{$ENDIF}DeallocateHWnd(AWnd);
 end;
 
 {$ELSE}
