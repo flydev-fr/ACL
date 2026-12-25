@@ -25,7 +25,7 @@ type
     procedure Allocated(AWidth, AHeight: Integer); virtual;
     procedure CreateWidget;
     procedure Measure(AOrientation: GtkOrientation; out AMinimum, ANatural: Integer); virtual;
-    procedure Paint(ACairo: Pcairo_t; AWidth, AHeight: Integer);
+    procedure Paint(ACairo: Pcairo_t; AWidth, AHeight: Integer); virtual;
     procedure Snapshot(ASnapshot: PGtkSnapshot);
   public
     constructor Create(ALCLObject: TWinControl; const AParams: TCreateParams); virtual;
@@ -678,6 +678,8 @@ const
     (LM_RBUTTONDOWN, LM_RBUTTONDBLCLK, LM_RBUTTONTRIPLECLK, LM_RBUTTONQUADCLK));
 var
   LButton: Cardinal;
+  LControl: TWinControl;
+  LMenu: TLMContextMenu;
   LDeltaX: Double;
   LDeltaY: Double;
   LLocal: TPoint;
@@ -829,6 +831,23 @@ begin
   NotifyApplicationUserInput(LTarget.FLCLObject, PLMessage(@LMouse)^);
   if Gtk4IsHandle(PtrUInt(LTarget)) then
     LTarget.DeliverMessage(LMouse);
+  if (LMouse.Msg = LM_RBUTTONUP) and (LMouse.Result = 0) and Gtk4IsHandle(PtrUInt(LTarget)) then
+  begin
+    LPoint := Gtk4CursorPos;
+    LControl := LTarget.FLCLObject;
+    while LControl <> nil do
+    begin
+      FillChar(LMenu, SizeOf(LMenu), 0);
+      LMenu.Msg := LM_CONTEXTMENU;
+      LMenu.hWnd := HWND(LTarget);
+      LMenu.XPos := SmallInt(EnsureRange(LPoint.X, -32768, 32767));
+      LMenu.YPos := SmallInt(EnsureRange(LPoint.Y, -32768, 32767));
+      LControl.Dispatch(LMenu);
+      if (LMenu.Result <> 0) or not Gtk4IsHandle(PtrUInt(LTarget)) then
+        Break;
+      LControl := LControl.Parent;
+    end;
+  end;
 end;
 
 function Gtk4ProcessEvent(AWindow: TGtk4Window; AEvent: PGdkEvent): Boolean;

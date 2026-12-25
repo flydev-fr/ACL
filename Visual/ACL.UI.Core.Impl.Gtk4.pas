@@ -107,6 +107,13 @@ type
     class procedure SetInputRedirection(AControl: TWinControl);
   end;
 
+  { TACLGtk4Popup }
+
+  TACLGtk4Popup = class(TGtk4Popup)
+  protected
+    procedure Paint(ACairo: gtk4.Pcairo_t; AWidth, AHeight: Integer); override;
+  end;
+
   { TACLWSForm }
 
   TACLWSForm = class(TGtk4WSCustomForm)
@@ -201,6 +208,7 @@ function GtkLoadStockIcon(AName: PChar; ASize: Integer): TACLDib;
 implementation
 
 uses
+  ACL.Graphics.Ex.Cairo,
   ACL.UI.Controls.Base,
   ACL.UI.Forms.Base,
   ACL.UI.Resources;
@@ -597,12 +605,24 @@ begin
   HandlerInit;
 end;
 
+{ TACLGtk4Popup }
+
+procedure TACLGtk4Popup.Paint(ACairo: gtk4.Pcairo_t; AWidth, AHeight: Integer);
+var
+  LPainter: ICairoPainter;
+begin
+  if Supports(LCLObject, ICairoPainter, LPainter) then
+    LPainter.PaintTo(Pointer(ACairo))
+  else
+    inherited;
+end;
+
 { TACLWSHintWindow }
 
 class function TACLWSHintWindow.CreateHandle(
   const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
 begin
-  Result := TLCLHandle(TGtk4Popup.Create(AWinControl, AParams));
+  Result := TLCLHandle(TACLGtk4Popup.Create(AWinControl, AParams));
 end;
 
 class procedure TACLWSHintWindow.SetRealPopupParent(
@@ -638,7 +658,7 @@ class function TACLWSPopupControl.CreateHandle(
 begin
   if (AParams.Style and WS_POPUP) = 0 then
     Exit(inherited);
-  Result := TLCLHandle(TGtk4Popup.Create(AWinControl, AParams));
+  Result := TLCLHandle(TACLGtk4Popup.Create(AWinControl, AParams));
 end;
 
 { TACLWSForm }
@@ -652,7 +672,7 @@ begin
   if (AParams.Style and WS_CHILD) <> 0 then
     Exit(TACLWSCustomControl.CreateHandle(AWinControl, AParams));
   if (AParams.ExStyle and WS_EX_NOACTIVATE) <> 0 then
-    Exit(TLCLHandle(TGtk4Popup.Create(AWinControl, AParams)));
+    Exit(TLCLHandle(TACLGtk4Popup.Create(AWinControl, AParams)));
   Result := inherited;
 end;
 
