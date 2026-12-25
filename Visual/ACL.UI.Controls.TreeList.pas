@@ -69,6 +69,7 @@ type
     function GetOnColumnClick: TACLTreeListColumnClickEvent;
     function GetOnCompare: TACLTreeListNodeCompareEvent;
     function GetOnCustomDrawColumnBar: TACLCustomDrawEvent;
+    function GetOnCustomDrawGroup: TACLTreeListCustomDrawGroupEvent;
     function GetOnCustomDrawNode: TACLTreeListCustomDrawNodeEvent;
     function GetOnCustomDrawNodeCell: TACLTreeListCustomDrawNodeCellEvent;
     function GetOnCustomDrawNodeCellValue: TACLTreeListCustomDrawNodeCellEvent;
@@ -121,6 +122,7 @@ type
     procedure SetOnColumnClick(const AValue: TACLTreeListColumnClickEvent);
     procedure SetOnCompare(const AValue: TACLTreeListNodeCompareEvent);
     procedure SetOnCustomDrawColumnBar(const AValue: TACLCustomDrawEvent);
+    procedure SetOnCustomDrawGroup(const AValue: TACLTreeListCustomDrawGroupEvent);
     procedure SetOnCustomDrawNode(const AValue: TACLTreeListCustomDrawNodeEvent);
     procedure SetOnCustomDrawNodeCell(const AValue: TACLTreeListCustomDrawNodeCellEvent);
     procedure SetOnCustomDrawNodeCellValue(const Value: TACLTreeListCustomDrawNodeCellEvent);
@@ -180,6 +182,7 @@ type
     property OnColumnClick: TACLTreeListColumnClickEvent read GetOnColumnClick write SetOnColumnClick;
     property OnCompare: TACLTreeListNodeCompareEvent read GetOnCompare write SetOnCompare;
     property OnCustomDrawColumnBar: TACLCustomDrawEvent read GetOnCustomDrawColumnBar write SetOnCustomDrawColumnBar;
+    property OnCustomDrawGroup: TACLTreeListCustomDrawGroupEvent read GetOnCustomDrawGroup write SetOnCustomDrawGroup;
     property OnCustomDrawNode: TACLTreeListCustomDrawNodeEvent read GetOnCustomDrawNode write SetOnCustomDrawNode;
     property OnCustomDrawNodeCell: TACLTreeListCustomDrawNodeCellEvent read GetOnCustomDrawNodeCell write SetOnCustomDrawNodeCell;
     property OnCustomDrawNodeCellValue: TACLTreeListCustomDrawNodeCellEvent read GetOnCustomDrawNodeCellValue write SetOnCustomDrawNodeCellValue;
@@ -287,6 +290,7 @@ type
     property StyleScrollBox;
     //# CustomDraw Events
     property OnCustomDrawColumnBar;
+    property OnCustomDrawGroup;
     property OnCustomDrawNode;
     property OnCustomDrawNodeCell;
     property OnCustomDrawNodeCellValue;
@@ -575,6 +579,11 @@ begin
   Result := SubClass.OnCustomDrawColumnBar;
 end;
 
+function TACLCustomTreeList.GetOnCustomDrawGroup: TACLTreeListCustomDrawGroupEvent;
+begin
+  Result := SubClass.OnCustomDrawGroup;
+end;
+
 function TACLCustomTreeList.GetOnCustomDrawNode: TACLTreeListCustomDrawNodeEvent;
 begin
   Result := SubClass.OnCustomDrawNode;
@@ -828,6 +837,11 @@ end;
 procedure TACLCustomTreeList.SetOnCustomDrawColumnBar(const AValue: TACLCustomDrawEvent);
 begin
   SubClass.OnCustomDrawColumnBar := AValue;
+end;
+
+procedure TACLCustomTreeList.SetOnCustomDrawGroup(const AValue: TACLTreeListCustomDrawGroupEvent);
+begin
+  SubClass.OnCustomDrawGroup := AValue;
 end;
 
 procedure TACLCustomTreeList.SetOnCustomDrawNode(const AValue: TACLTreeListCustomDrawNodeEvent);

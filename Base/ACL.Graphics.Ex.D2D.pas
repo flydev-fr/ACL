@@ -178,6 +178,9 @@ type
     // Options
     procedure SetImageSmoothing(AValue: TACLBoolean); override;
     procedure SetTextAntialiasMode(AMode: TACL2DRenderTextAntialiasMode); override;
+    // Antialiasing of lines, paths and shapes for the rest of the current paint.
+    // Each paint starts with it off, as before: nothing changes for code that does not call this.
+    procedure SetGeometryAntialiasing(AValue: Boolean);
   end;
 
   { TACLDirect2DGdiCompatibleRender }
@@ -1462,6 +1465,17 @@ const
   );
 begin
   FDeviceContext.SetTextAntialiasMode(Map[AMode]);
+end;
+
+procedure TACLDirect2DAbstractRender.SetGeometryAntialiasing(AValue: Boolean);
+begin
+  if FDeviceContext <> nil then
+  begin
+    if AValue then
+      FDeviceContext.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
+    else
+      FDeviceContext.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+  end;
 end;
 
 procedure TACLDirect2DAbstractRender.SetWorldTransform(const XForm: TXForm);
