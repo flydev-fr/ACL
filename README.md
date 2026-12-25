@@ -102,8 +102,26 @@ How it is done:
 
 Limits on Windows, besides those above:
 
-+ GTK draws with its Cairo renderer; on the test machine GTK 4.22.4 refused OpenGL and Vulkan for every program, its own demos included.
++ GTK draws with its Cairo renderer. The MSYS2 build of GTK 4.22.4 only uses OpenGL or Vulkan when `GDK_WIN32_FORCE_DCOMP=1` is set; with it, this widget set does not work yet (the program ends under OpenGL, the picture breaks after scrolling under Vulkan).
 + `GDK_SCALE` is ignored by GTK on Windows, so only scale 1 was tried (monitor at 125 %).
 + Stubbed: messages between running copies (`ACL.SimpleIPC`), shortcuts, running a program elevated, shutdown, drive change notification (the drive list is read once).
 + `ACL.Web.Http` does not compile: its cURL code is Unix-only.
-+ The title bar stays light in dark mode. The shell tree has no icons.
++ With the system frame, the title bar stays light in dark mode. The shell tree has no icons.
+
+## Window frame on GTK 4
+
+A window can keep the frame of the system, or take the GTK 4 look: rounded corners, shadow, thin border and a title bar that belongs to the application. The mode is chosen once, before the first form is created:
+
+```pascal
+uses Gtk4Frame;
+  Gtk4FrameMode := gfmCustom;   // gfmNative (default), gfmHeaderBar, gfmCustom
+```
+
+or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom`, which wins over the program.
+
++ `gfmHeaderBar`: a `GtkHeaderBar` with the buttons of GTK. The form keeps the client size the LCL asked for; the bar is added above it. For any LCL program.
++ `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. GTK still draws the shadow and resizes the window from its edges.
++ The radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
++ libadwaita is loaded when it is installed (`adw_init`, colour scheme from ACL's dark mode) and skipped when it is not. `LCLGTK4_ADWAITA=0` skips it.
+
+The default stays the system frame: the custom mode relies on ACL's styled form, which upstream marks as experimental, and under WSLg on X11 GTK reports no compositing, so the frame is square and has no shadow there.
