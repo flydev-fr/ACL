@@ -9,7 +9,7 @@ uses
   LazGio2,
   LazGLib2,
   LazGObject2,
-{$ELSEIF DEFINED(LCLGtk2)}
+{$ELSEIF DEFINED(LCLGtk2) OR DEFINED(LCLGtk4)}
   Glib2,
 {$ENDIF}
   // ACL

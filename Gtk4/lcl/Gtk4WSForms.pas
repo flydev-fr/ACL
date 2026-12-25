@@ -33,7 +33,7 @@ var
   LHandle: TGtk4Widget;
 begin
   LHandle := Gtk4HandleOf(AForm);
-  if LHandle is TGtk4Window then
+  if (LHandle is TGtk4Window) and (TGtk4Window(LHandle).Window <> nil) then
     Result := TGtk4Window(LHandle)
   else
     Result := nil;

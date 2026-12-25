@@ -1169,6 +1169,11 @@ begin
   end;
 end;
 
+{$IFDEF LCLGtk4}
+function g_main_context_default: Pointer; cdecl; external 'libglib-2.0.so.0';
+procedure g_main_context_wakeup(context: Pointer); cdecl; external 'libglib-2.0.so.0';
+{$ENDIF}
+
 class procedure TACLMainThread.Wake;
 begin
   // Wake main message loop

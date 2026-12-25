@@ -798,6 +798,9 @@ begin
     GetObject(GetStockObject(DEFAULT_GUI_FONT), SizeOf(TLogFont), @LFont);
     FDefaultFontName := string(LFont.lfFaceName);
     FDefaultFontSize := LFont.lfHeight;
+  {$IFDEF LCLGtk4}
+    FDefaultFontSize := Abs(FDefaultFontSize);
+  {$ENDIF}
     if FDefaultFontName = '' then
     {$IF DEFINED(LCLGtk3)}
       FDefaultFontName := GTK3WidgetSet.DefaultAppFontName;

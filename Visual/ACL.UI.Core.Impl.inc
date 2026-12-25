@@ -1,4 +1,6 @@
-﻿{$IF DEFINED(LCLGtk3)}
+﻿{$IF DEFINED(LCLGtk4)}
+  ACL.UI.Core.Impl.Gtk4
+{$ELSEIF DEFINED(LCLGtk3)}
   ACL.UI.Core.Impl.Gtk3
 {$ELSEIF DEFINED(LCLGtk2)}
   ACL.UI.Core.Impl.Gtk2

@@ -65,6 +65,9 @@ type
 {$IFDEF FPC}
   TAlphaFormat = (afIgnored, afDefined, afPremultiplied);
 {$ENDIF}
+{$IFDEF LCLGtk4}
+  PGdkPixbuf = Pointer;
+{$ENDIF}
 
 const
   acMeasureTextPattern = 'Qq';
@@ -454,7 +457,7 @@ type
   {$ENDIF}
   {$IFDEF FPC}
   strict private const
-    NativeCairoDC = {$IFDEF LCLGtk3}True{$ELSE}False{$ENDIF};
+    NativeCairoDC = {$IF DEFINED(LCLGtk3) OR DEFINED(LCLGtk4)}True{$ELSE}False{$ENDIF};
   strict private
     FCanvasChanged: Boolean;
     FColorsChanged: Boolean;
@@ -767,6 +770,9 @@ uses
 {$ENDIF}
 {$IFDEF LCLGtk3}
   Gtk3Objects,
+{$ENDIF}
+{$IFDEF LCLGtk4}
+  Gtk4Objects,
 {$ENDIF}
   ACL.Math,
   ACL.Graphics.Ex,
@@ -1586,6 +1592,18 @@ end;
 //----------------------------------------------------------------------------------------------------------------------
 // Bitmaps
 //----------------------------------------------------------------------------------------------------------------------
+
+{$IFDEF LCLGtk4}
+const
+  gdkpixbuflib = 'libgdk_pixbuf-2.0.so.0';
+
+function gdk_pixbuf_get_bits_per_sample(pixbuf: PGdkPixbuf): Integer; cdecl; external gdkpixbuflib;
+function gdk_pixbuf_get_has_alpha(pixbuf: PGdkPixbuf): LongBool; cdecl; external gdkpixbuflib;
+function gdk_pixbuf_get_height(pixbuf: PGdkPixbuf): Integer; cdecl; external gdkpixbuflib;
+function gdk_pixbuf_get_n_channels(pixbuf: PGdkPixbuf): Integer; cdecl; external gdkpixbuflib;
+function gdk_pixbuf_get_pixels(pixbuf: PGdkPixbuf): PByte; cdecl; external gdkpixbuflib;
+function gdk_pixbuf_get_width(pixbuf: PGdkPixbuf): Integer; cdecl; external gdkpixbuflib;
+{$ENDIF}
 
 {$IFDEF FPC}
 function acRawImageDescription(out ADesc: TRawImageDescription; APixbuf: PGdkPixbuf): boolean;
@@ -2549,7 +2567,7 @@ begin
   if Height = 0 then
   begin
     if GetObject(Handle, SizeOf(LLogFont), @LLogFont) <> 0 then
-      Height := {$IFDEF LCLGtkX}-{$ENDIF}LLogFont.lfHeight;
+      Height := {$IF DEFINED(LCLGtkX) AND NOT DEFINED(LCLGtk4)}-{$ENDIF}LLogFont.lfHeight;
   end;
 end;
 
@@ -2904,6 +2922,14 @@ begin
     SimpleRegion, ComplexRegion:
       DataAllocateFromNativeHandle(TGtk3Region(ARgn).Handle);
   end;
+{$ELSEIF DEFINED(LCLGtk4)}
+var
+  LRect: TRect;
+begin
+  case GetRgnBox(ARgn, @LRect) of
+    SimpleRegion, ComplexRegion:
+      DataAllocateFromNativeHandle(TGtk4Region(ARgn).Region);
+  end;
 {$ELSEIF DEFINED(LCLGtk2)}
 var
   LRect: TRect;
@@ -2972,6 +2998,10 @@ begin
 {$ELSEIF DEFINED(LCLGtk3)}
   TGtk3Region(Result) := TGtk3Region.Create(False);
   TGtk3Region(Result).Handle := Pointer(cairo_create_region_ex(Rects, Count));
+{$ELSEIF DEFINED(LCLGtk4)}
+  Result := acRegion(NullRect);
+  cairo_region_destroy(Pointer(TGtk4Region(Result).Region));
+  TGtk4Region(Result).Region := Pointer(cairo_create_region_ex(Rects, Count));
 {$ELSEIF DEFINED(LCLGtk2)}
   Result := acRegion(NullRect);
   for I := 0 to Count - 1 do
@@ -3009,7 +3039,7 @@ begin
 end;
 
 procedure TACLRegionData.DataAllocateFromNativeHandle(APtr: Pointer);
-{$IF DEFINED(LCLGtk3)}
+{$IF DEFINED(LCLGtk3) OR DEFINED(LCLGtk4)}
 var
   LCount: Integer;
   LRect: cairo_rectangle_int_t;
@@ -3916,6 +3946,14 @@ begin
     if Result <> nil then Exit;
   end;
 {$ENDIF}
+{$IFDEF LCLGtk4}
+  if FHandle <> 0 then
+  begin
+    AOwned := False;
+    Result := Pcairo_surface_t(TGtk4DeviceContext(FHandle).Surface);
+    if Result <> nil then Exit;
+  end;
+{$ENDIF}
   AOwned := True;
   Result := cairo_create_surface(Colors, Width, Height);
 end;
@@ -4060,6 +4098,10 @@ begin
     LContext.CairoSurface := Pointer(LSurface);
     LContext.FCairo := Pointer(LCairo);
     FHandle := HDC(LContext);
+  {$ELSEIF DEFINED(LCLGtk4)}
+    FHandle := CreateCompatibleDC(0);
+    FBitmap := HBITMAP(TGtk4Bitmap.CreateForData(FColors, Width, Height));
+    SelectObject(FHandle, FBitmap);
   {$ELSE}
     FHandle := CreateCompatibleDC(0);
     FBitmap := CreateCompatibleBitmap(FHandle, Width, Height);

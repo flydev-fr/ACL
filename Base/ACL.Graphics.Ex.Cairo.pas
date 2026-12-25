@@ -37,6 +37,9 @@ uses
   Gtk3Int,
   Gtk3Objects,
 {$ENDIF}
+{$IFDEF LCLGtk4}
+  Gtk4Objects,
+{$ENDIF}
 {$IFDEF FPC}
   LazUtf8,
   LCLIntf,
@@ -508,6 +511,14 @@ begin
   cairo_save(Result);
   cairo_set_operator(Result, CAIRO_OPERATOR_OVER);
   Origin := LContext.WindowOrg;
+{$ELSEIF DEFINED(LCLGtk4)}
+begin
+  New(SavedContext);
+  SavedContext^.Ownership := soReference;
+  Result := Pcairo_t(TGtk4DeviceContext(DC).Cairo);
+  cairo_save(Result);
+  cairo_set_operator(Result, CAIRO_OPERATOR_OVER);
+  Origin := NullPoint;
 {$ELSEIF DEFINED(LCLGtk2)}
 var
   LContext: TGtkDeviceContext absolute DC;

@@ -3705,11 +3705,19 @@ begin
   // https://api.gtkd.org/gdk.c.types.GdkEventType.html
   // https://docs.gtk.org/gdk3/struct.EventButton.html
   case AType of
+  {$IFDEF LCLGtk4}
+    GDK_DELETE, GDK_GRAB_BROKEN:
+      CloseMenu;
+    GDK_FOCUS_CHANGE:
+      if TGtkApp.IsLooseFocusEvent(AEvent) then
+        CloseMenu;
+  {$ELSE}
     GDK_DELETE, GDK_DESTROY{$IFDEF LCLGtk3}, GDK_GRAB_BROKEN{$ENDIF}:
       CloseMenu;
     GDK_WINDOW_STATE:
       if TGtkApp.IsLooseFocusEvent(AEvent) then
         CloseMenu;
+  {$ENDIF}
     GDK_BUTTON_PRESS:
       if PopupWindowAtCursor = nil then
       begin

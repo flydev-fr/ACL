@@ -50,6 +50,7 @@ type
   public
     Attributes: PPangoAttrList;
     Description: PPangoFontDescription;
+    FamilyName: string;
     LogFont: TLogFont;
     PixelSize: Integer;
     constructor Create(const ALogFont: TLogFont; const ALongName: string);
@@ -63,6 +64,7 @@ type
     Surface: Pcairo_surface_t;
     Width: Integer;
     constructor Create(AWidth, AHeight, ADepth: Integer);
+    constructor CreateForData(AData: Pointer; AWidth, AHeight: Integer);
     destructor Destroy; override;
   end;
 
@@ -409,6 +411,7 @@ begin
     PixelSize := Max(1, Round(ALogFont.lfHeight * 0.8))
   else
     PixelSize := LDefaultSize;
+  FamilyName := LName;
   Description := pango_font_description_new;
   pango_font_description_set_family(Description, PAnsiChar(LName));
   pango_font_description_set_absolute_size(Description, Double(PixelSize) * PANGO_SCALE);
@@ -455,6 +458,20 @@ begin
     Surface := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, Max(Width, 1), Max(Height, 1))
   else
     Surface := cairo_image_surface_create(CAIRO_FORMAT_RGB24, Max(Width, 1), Max(Height, 1));
+end;
+
+constructor TGtk4Bitmap.CreateForData(AData: Pointer; AWidth, AHeight: Integer);
+begin
+  if (AData = nil) or (AWidth <= 0) or (AHeight <= 0) then
+  begin
+    Create(AWidth, AHeight, 32);
+    Exit;
+  end;
+  inherited Create;
+  Width := AWidth;
+  Height := AHeight;
+  Depth := 32;
+  Surface := cairo_image_surface_create_for_data(AData, CAIRO_FORMAT_ARGB32, AWidth, AHeight, AWidth * 4);
 end;
 
 destructor TGtk4Bitmap.Destroy;

@@ -57,12 +57,15 @@ type
     FWindow: PGtkWindow;
   protected
     procedure Allocated(AWidth, AHeight: Integer); override;
+    procedure AttachControllers(ANative: PGtkWidget);
+    procedure CreateNative(const AParams: TCreateParams); virtual;
     procedure Measure(AOrientation: GtkOrientation; out AMinimum, ANatural: Integer); override;
   public
     constructor Create(ALCLObject: TWinControl; const AParams: TCreateParams); override;
     destructor Destroy; override;
     procedure ActiveChanged;
-    procedure Activate;
+    procedure Activate; virtual;
+    function NativeWidget: PGtkWidget; virtual;
     procedure SetBounds(const ARect: TRect); override;
     procedure SetMinSize(AWidth, AHeight: Integer);
     procedure SetTitle(const ATitle: string);
@@ -72,7 +75,28 @@ type
     property Window: PGtkWindow read FWindow;
   end;
 
+  TGtk4Popup = class(TGtk4Window)
+  private
+    FOwner: TGtk4Window;
+    FOwnerHint: TGtk4Widget;
+    FPopover: PGtkPopover;
+    procedure Detach;
+    function ResolveOwner: TGtk4Window;
+    procedure UpdatePlacement;
+  protected
+    procedure Allocated(AWidth, AHeight: Integer); override;
+    procedure CreateNative(const AParams: TCreateParams); override;
+  public
+    destructor Destroy; override;
+    procedure Activate; override;
+    function NativeWidget: PGtkWidget; override;
+    procedure SetBounds(const ARect: TRect); override;
+    procedure SetVisible(AValue: Boolean); override;
+    property Owner: TGtk4Window read FOwner;
+  end;
+
   TGtk4EventHook = function(AWindow: TGtk4Window; AEvent: PGdkEvent): Boolean of object;
+  TGtk4ActiveHook = procedure(AWindow: TGtk4Window; AActive: Boolean) of object;
 
   PGtk4LCLWidget = ^TGtk4LCLWidget;
   TGtk4LCLWidget = record
@@ -98,10 +122,13 @@ function Gtk4KeyState(AKey: Integer): SmallInt;
 procedure Gtk4HandleException;
 
 var
+  Gtk4ActiveHook: TGtk4ActiveHook;
   Gtk4ActiveWindow: TGtk4Window;
   Gtk4AllocateDepth: Integer;
   Gtk4Capture: TGtk4Widget;
   Gtk4Focus: TGtk4Widget;
+  Gtk4Grab: TGtk4Widget;
+  Gtk4KeyTarget: TGtk4Widget;
   Gtk4Modifiers: Cardinal;
   Gtk4MouseDown: TGtk4Widget;
   Gtk4PointerPos: TPoint;
@@ -122,6 +149,7 @@ var
   FKeyStates: array[Byte] of Boolean;
   FLCLWidgetType: GType;
   FParentClass: PGtkWidgetClass;
+  FPopupCss: PGtkCssProvider;
   FScrollRest: Double;
 
 procedure Gtk4HandleException;
@@ -197,7 +225,12 @@ begin
     LChild := gtk_widget_get_first_child(AWidget);
     while LChild <> nil do
     begin
-      if gtk_widget_get_visible(LChild) <> 0 then
+      if g_type_check_instance_is_a(PGTypeInstance(LChild), gtk_popover_get_type) <> 0 then
+      begin
+        if gtk_widget_get_visible(LChild) <> 0 then
+          gtk_popover_present(PGtkPopover(LChild));
+      end
+      else if gtk_widget_get_visible(LChild) <> 0 then
       begin
         LHandle := Gtk4HandleFromWidget(LChild);
         gtk_widget_measure(LChild, GTK_ORIENTATION_HORIZONTAL, -1, @LMinimum, nil, nil, nil);
@@ -239,7 +272,8 @@ begin
   LChild := gtk_widget_get_first_child(AWidget);
   while LChild <> nil do
   begin
-    gtk_widget_snapshot_child(AWidget, LChild, ASnapshot);
+    if g_type_check_instance_is_a(PGTypeInstance(LChild), gtk_popover_get_type) = 0 then
+      gtk_widget_snapshot_child(AWidget, LChild, ASnapshot);
     LChild := gtk_widget_get_next_sibling(LChild);
   end;
 end;
@@ -526,7 +560,11 @@ begin
     Gtk4Modifiers := Gtk4Modifiers and not LBit;
   if LVK <= 255 then
     FKeyStates[LVK] := APress;
-  if (Gtk4Focus <> nil) and (Gtk4Focus.TopLevel = AWindow) then
+  if Gtk4KeyTarget <> nil then
+    LTarget := Gtk4KeyTarget
+  else if (Gtk4Focus <> nil) and (Gtk4Focus.TopLevel = AWindow) then
+    LTarget := Gtk4Focus
+  else if (AWindow is TGtk4Popup) and (Gtk4Focus <> nil) then
     LTarget := Gtk4Focus
   else
     LTarget := AWindow;
@@ -588,10 +626,10 @@ begin
   Result := gdk_event_get_position(AEvent, @LX, @LY) <> 0;
   if not Result then
     Exit;
-  gtk_native_get_surface_transform(PGtkNative(AWindow.FWindow), @LNativeX, @LNativeY);
+  gtk_native_get_surface_transform(PGtkNative(AWindow.NativeWidget), @LNativeX, @LNativeY);
   LX := LX - LNativeX;
   LY := LY - LNativeY;
-  gtk_widget_translate_coordinates(PGtkWidget(AWindow.FWindow), AWindow.FWidget, LX, LY, @LX, @LY);
+  gtk_widget_translate_coordinates(AWindow.NativeWidget, AWindow.FWidget, LX, LY, @LX, @LY);
   APoint := Point(Floor(LX), Floor(LY));
 end;
 
@@ -608,6 +646,17 @@ begin
     Inc(Result.X, AWindow.FPosition.X - LTargetWindow.FPosition.X);
     Inc(Result.Y, AWindow.FPosition.Y - LTargetWindow.FPosition.Y);
   end;
+end;
+
+function IsChildOf(AChild, AParent: TGtk4Widget): Boolean;
+begin
+  while AChild <> nil do
+  begin
+    if AChild = AParent then
+      Exit(True);
+    AChild := AChild.FParent;
+  end;
+  Result := False;
 end;
 
 function ButtonMask(AButton: Cardinal): Cardinal;
@@ -653,7 +702,11 @@ begin
   if LTarget = nil then
     LTarget := Gtk4MouseDown;
   if LTarget = nil then
+  begin
     LTarget := LPicked;
+    if (Gtk4Grab <> nil) and not IsChildOf(LPicked, Gtk4Grab) then
+      LTarget := Gtk4Grab;
+  end;
   if LTarget = nil then
     Exit;
   Result := True;
@@ -687,7 +740,7 @@ begin
         FClickPos := LPoint;
         if Gtk4MouseDown = nil then
           Gtk4MouseDown := LTarget;
-        if AWindow <> Gtk4ActiveWindow then
+        if (AWindow <> Gtk4ActiveWindow) and (AWindow.FWindow <> nil) and (Gtk4Grab = nil) then
           gtk_window_present(AWindow.FWindow);
         if (LButton = 1) and (Gtk4Focus <> LTarget) and LTarget.FLCLObject.TabStop and LTarget.FLCLObject.CanFocus and
           not (csDesigning in LTarget.FLCLObject.ComponentState) then
@@ -879,6 +932,10 @@ begin
     Gtk4Capture := nil;
   if Gtk4MouseDown = Self then
     Gtk4MouseDown := nil;
+  if Gtk4Grab = Self then
+    Gtk4Grab := nil;
+  if Gtk4KeyTarget = Self then
+    Gtk4KeyTarget := nil;
   if FClickTarget = Self then
     FClickTarget := nil;
   if (FParent <> nil) and (FParent.TopLevel <> nil) and (FParent.TopLevel.FFocus = Self) then
@@ -1114,32 +1171,51 @@ begin
 end;
 
 constructor TGtk4Window.Create(ALCLObject: TWinControl; const AParams: TCreateParams);
-var
-  LController: PGtkEventController;
 begin
   inherited Create(ALCLObject, AParams);
   FPosition := Point(AParams.X, AParams.Y);
+  CreateNative(AParams);
+end;
+
+procedure TGtk4Window.AttachControllers(ANative: PGtkWidget);
+var
+  LController: PGtkEventController;
+begin
+  LController := gtk_event_controller_legacy_new;
+  gtk_event_controller_set_propagation_phase(LController, GTK_PHASE_CAPTURE);
+  Gtk4Connect(LController, 'event', @WindowEvent, Self);
+  gtk_widget_add_controller(ANative, LController);
+  LController := gtk_event_controller_motion_new;
+  Gtk4Connect(LController, 'leave', @WindowPointerLeave, Self);
+  gtk_widget_add_controller(ANative, LController);
+end;
+
+procedure TGtk4Window.CreateNative(const AParams: TCreateParams);
+begin
   FWindow := PGtkWindow(gtk_window_new);
   g_object_ref(FWindow);
   gtk_window_set_child(FWindow, FWidget);
   gtk_window_set_default_size(FWindow, Max(1, AParams.Width), Max(1, AParams.Height));
   if AParams.Caption <> nil then
     gtk_window_set_title(FWindow, AParams.Caption);
-  LController := gtk_event_controller_legacy_new;
-  gtk_event_controller_set_propagation_phase(LController, GTK_PHASE_CAPTURE);
-  Gtk4Connect(LController, 'event', @WindowEvent, Self);
-  gtk_widget_add_controller(PGtkWidget(FWindow), LController);
-  LController := gtk_event_controller_motion_new;
-  Gtk4Connect(LController, 'leave', @WindowPointerLeave, Self);
-  gtk_widget_add_controller(PGtkWidget(FWindow), LController);
+  AttachControllers(PGtkWidget(FWindow));
   Gtk4Connect(FWindow, 'close-request', @WindowCloseRequest, Self);
   Gtk4Connect(FWindow, 'notify::is-active', @WindowActiveNotify, Self);
 end;
 
+function TGtk4Window.NativeWidget: PGtkWidget;
+begin
+  Result := PGtkWidget(FWindow);
+end;
+
 destructor TGtk4Window.Destroy;
 var
+  I: Integer;
   LWindow: PGtkWindow;
 begin
+  for I := FHandles.Count - 1 downto 0 do
+    if (TObject(FHandles[I]) is TGtk4Popup) and (TGtk4Popup(FHandles[I]).FOwner = Self) then
+      TGtk4Popup(FHandles[I]).Detach;
   if Gtk4ActiveWindow = Self then
     Gtk4ActiveWindow := nil;
   if Gtk4PointerWindow = Self then
@@ -1164,11 +1240,15 @@ var
   LMessage: TLMSetFocus;
   LOld: TGtk4Widget;
 begin
+  if FWindow = nil then
+    Exit;
   if gtk_window_is_active(FWindow) <> 0 then
   begin
     if Gtk4ActiveWindow = Self then
       Exit;
     Gtk4ActiveWindow := Self;
+    if Assigned(Gtk4ActiveHook) then
+      Gtk4ActiveHook(Self, True);
     gtk_im_context_set_client_widget(IMContext, FWidget);
     gtk_im_context_focus_in(IMContext);
     LCLSendActivateMsg(FLCLObject, WA_ACTIVE, False);
@@ -1184,6 +1264,10 @@ begin
   else
   begin
     if Gtk4ActiveWindow <> Self then
+      Exit;
+    if Assigned(Gtk4ActiveHook) then
+      Gtk4ActiveHook(Self, False);
+    if not Gtk4IsHandle(PtrUInt(Self)) or (Gtk4ActiveWindow <> Self) then
       Exit;
     FillChar(FKeyStates, SizeOf(FKeyStates), 0);
     Gtk4Modifiers := 0;
@@ -1214,7 +1298,7 @@ begin
     Exit;
   FBounds.Right := FBounds.Left + AWidth;
   FBounds.Bottom := FBounds.Top + AHeight;
-  if gtk_window_is_maximized(FWindow) <> 0 then
+  if (FWindow <> nil) and (gtk_window_is_maximized(FWindow) <> 0) then
     LSizeType := SIZE_MAXIMIZED
   else
     LSizeType := SIZE_RESTORED;
@@ -1263,7 +1347,8 @@ end;
 
 procedure TGtk4Window.SetTitle(const ATitle: string);
 begin
-  gtk_window_set_title(FWindow, PAnsiChar(ATitle));
+  if FWindow <> nil then
+    gtk_window_set_title(FWindow, PAnsiChar(ATitle));
 end;
 
 procedure TGtk4Window.SetVisible(AValue: Boolean);
@@ -1275,6 +1360,151 @@ begin
   end
   else
     gtk_widget_set_visible(PGtkWidget(FWindow), 0);
+end;
+
+procedure TGtk4Popup.CreateNative(const AParams: TCreateParams);
+const
+  Css: PAnsiChar = 'popover.lcl-popup, popover.lcl-popup > contents { padding: 0; margin: 0; border: none; ' +
+    'border-radius: 0; box-shadow: none; background: none; min-width: 0; min-height: 0; }';
+begin
+  if FPopupCss = nil then
+  begin
+    FPopupCss := gtk_css_provider_new;
+    gtk_css_provider_load_from_data(FPopupCss, Css, -1);
+    gtk_style_context_add_provider_for_display(gdk_display_get_default, PGtkStyleProvider(FPopupCss), 800);
+  end;
+  if Gtk4IsHandle(AParams.WndParent) then
+    FOwnerHint := TGtk4Widget(AParams.WndParent);
+  FPopover := PGtkPopover(gtk_popover_new);
+  g_object_ref_sink(FPopover);
+  gtk_popover_set_has_arrow(FPopover, 0);
+  gtk_popover_set_autohide(FPopover, 0);
+  gtk_popover_set_position(FPopover, GTK_POS_BOTTOM);
+  gtk_widget_set_halign(PGtkWidget(FPopover), GTK_ALIGN_START);
+  gtk_widget_add_css_class(PGtkWidget(FPopover), 'lcl-popup');
+  gtk_widget_set_can_focus(PGtkWidget(FPopover), 0);
+  gtk_popover_set_child(FPopover, FWidget);
+  AttachControllers(PGtkWidget(FPopover));
+end;
+
+destructor TGtk4Popup.Destroy;
+var
+  LPopover: PGtkPopover;
+begin
+  LPopover := FPopover;
+  if LPopover <> nil then
+  begin
+    gtk_widget_set_visible(PGtkWidget(LPopover), 0);
+    Detach;
+    gtk_popover_set_child(LPopover, nil);
+  end;
+  FPopover := nil;
+  inherited Destroy;
+  if LPopover <> nil then
+    g_object_unref(LPopover);
+end;
+
+procedure TGtk4Popup.Activate;
+begin
+end;
+
+procedure TGtk4Popup.Allocated(AWidth, AHeight: Integer);
+begin
+end;
+
+procedure TGtk4Popup.Detach;
+begin
+  if FPopover = nil then
+    Exit;
+  gtk_widget_set_visible(PGtkWidget(FPopover), 0);
+  if gtk_widget_get_parent(PGtkWidget(FPopover)) <> nil then
+    gtk_widget_unparent(PGtkWidget(FPopover));
+  FOwner := nil;
+end;
+
+function TGtk4Popup.NativeWidget: PGtkWidget;
+begin
+  Result := PGtkWidget(FPopover);
+end;
+
+function TGtk4Popup.ResolveOwner: TGtk4Window;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if Gtk4IsHandle(PtrUInt(FOwnerHint)) then
+    Result := FOwnerHint.TopLevel;
+  if (Result = nil) or (Result = Self) or not Result.Visible then
+    Result := Gtk4ActiveWindow;
+  if (Result = nil) or (Result = Self) or not Result.Visible then
+    Result := Gtk4PointerWindow;
+  if (Result = nil) or (Result = Self) or not Result.Visible then
+  begin
+    Result := nil;
+    for I := 0 to FHandles.Count - 1 do
+      if (TObject(FHandles[I]) is TGtk4Window) and not (TObject(FHandles[I]) is TGtk4Popup) and
+        TGtk4Window(FHandles[I]).Visible then
+        Exit(TGtk4Window(FHandles[I]));
+  end;
+end;
+
+procedure TGtk4Popup.SetBounds(const ARect: TRect);
+var
+  LResized: Boolean;
+begin
+  LResized := (ARect.Right - ARect.Left <> FBounds.Right - FBounds.Left) or
+    (ARect.Bottom - ARect.Top <> FBounds.Bottom - FBounds.Top);
+  FPosition := ARect.TopLeft;
+  FBounds := ARect;
+  if LResized then
+  begin
+    Invalidate;
+    gtk_widget_queue_resize(FWidget);
+    LCLSendSizeMsg(FLCLObject, FBounds.Right - FBounds.Left, FBounds.Bottom - FBounds.Top, SIZE_RESTORED);
+  end;
+  if Gtk4IsHandle(PtrUInt(Self)) then
+    UpdatePlacement;
+end;
+
+procedure TGtk4Popup.SetVisible(AValue: Boolean);
+var
+  LOwner: TGtk4Window;
+begin
+  if not AValue then
+  begin
+    gtk_widget_set_visible(PGtkWidget(FPopover), 0);
+    if Gtk4PointerWindow = Self then
+      Gtk4PointerWindow := FOwner;
+    Exit;
+  end;
+  LOwner := ResolveOwner;
+  if LOwner = nil then
+    Exit;
+  if LOwner <> FOwner then
+  begin
+    Detach;
+    FOwner := LOwner;
+    gtk_widget_set_parent(PGtkWidget(FPopover), FOwner.FWidget);
+  end;
+  gtk_widget_set_visible(FWidget, 1);
+  UpdatePlacement;
+  gtk_widget_set_visible(PGtkWidget(FPopover), 1);
+  gtk_popover_present(FPopover);
+end;
+
+procedure TGtk4Popup.UpdatePlacement;
+var
+  LRect: GdkRectangle;
+begin
+  if FOwner = nil then
+    Exit;
+  LRect.x := FPosition.X - FOwner.FPosition.X;
+  LRect.y := FPosition.Y - FOwner.FPosition.Y - 1;
+  LRect.width := 1;
+  LRect.height := 1;
+  gtk_popover_set_pointing_to(FPopover, @LRect);
+  if gtk_widget_get_visible(PGtkWidget(FPopover)) <> 0 then
+    gtk_popover_present(FPopover);
 end;
 
 finalization

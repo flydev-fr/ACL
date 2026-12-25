@@ -24,7 +24,7 @@
   {$WARN 6058 off} // Call to subroutine "$1" marked as inline is not inlined
   {$WARN 3124 off} // Inlining disabled
 
-  {$IF DEFINED(LCLGtk2) OR DEFINED(LCLGtk3)}
+  {$IF DEFINED(LCLGtk2) OR DEFINED(LCLGtk3) OR DEFINED(LCLGtk4)}
     {$DEFINE LCLGtkX}
   {$ELSE}
     // Now, only Gtk2 and Gtk3 widget sets are supported.

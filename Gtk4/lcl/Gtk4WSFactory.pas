@@ -90,16 +90,18 @@ function RegisterLazDeviceAPIs: Boolean;
 implementation
 
 uses
-  Gtk4WSControls, Gtk4WSForms;
+  ImgList, Menus, Dialogs, ExtCtrls, WSImgList, WSMenus, WSDialogs, WSExtCtrls, WSControls, Gtk4WSControls, Gtk4WSForms;
 
 function RegisterCustomImageListResolution: Boolean; alias : 'WSRegisterCustomImageListResolution';
 begin
-  Result := False;
+  RegisterWSComponent(TCustomImageListResolution, TWSCustomImageListResolution);
+  Result := True;
 end;
 
 function RegisterDragImageListResolution: Boolean; alias : 'WSRegisterDragImageListResolution';
 begin
-  Result := False;
+  RegisterWSComponent(TDragImageListResolution, TWSDragImageListResolution);
+  Result := True;
 end;
 
 function RegisterLazAccessibleObject: Boolean; alias : 'WSRegisterLazAccessibleObject';
@@ -185,7 +187,8 @@ end;
 
 function RegisterCommonDialog: Boolean; alias : 'WSRegisterCommonDialog';
 begin
-  Result := False;
+  RegisterWSComponent(TCommonDialog, TWSCommonDialog);
+  Result := True;
 end;
 
 function RegisterFileDialog: Boolean; alias : 'WSRegisterFileDialog';
@@ -350,7 +353,8 @@ end;
 
 function RegisterCustomTrayIcon: Boolean; alias : 'WSRegisterCustomTrayIcon';
 begin
-  Result := False;
+  RegisterWSComponent(TCustomTrayIcon, TWSCustomTrayIcon);
+  Result := True;
 end;
 
 function RegisterPreviewFileControl: Boolean; alias : 'WSRegisterPreviewFileControl';
@@ -436,22 +440,26 @@ end;
 
 function RegisterMenuItem: Boolean; alias : 'WSRegisterMenuItem';
 begin
-  Result := False;
+  RegisterWSComponent(TMenuItem, TWSMenuItem);
+  Result := True;
 end;
 
 function RegisterMenu: Boolean; alias : 'WSRegisterMenu';
 begin
-  Result := False;
+  RegisterWSComponent(TMenu, TWSMenu);
+  Result := True;
 end;
 
 function RegisterMainMenu: Boolean; alias : 'WSRegisterMainMenu';
 begin
-  Result := False;
+  RegisterWSComponent(TMainMenu, TWSMainMenu);
+  Result := True;
 end;
 
 function RegisterPopupMenu: Boolean; alias : 'WSRegisterPopupMenu';
 begin
-  Result := False;
+  RegisterWSComponent(TPopupMenu, TWSPopupMenu);
+  Result := True;
 end;
 
 function RegisterPairSplitterSide: Boolean; alias : 'WSRegisterPairSplitterSide';

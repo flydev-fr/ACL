@@ -39,6 +39,8 @@ type
     procedure ClipboardTextReady(const AText: string);
 
     function LCLPlatform: TLCLPlatform; override;
+    function AllocateHWnd(Method: TLCLWndMethod): HWND; override;
+    procedure DeallocateHWnd(Wnd: HWND); override;
     function GetLCLCapability(ACapability: TLCLCapability): PtrUInt; override;
     procedure AppInit(var ScreenInfo: TScreenInfo); override;
     procedure AppProcessMessages; override;
@@ -213,6 +215,22 @@ type
 
   TGtk4WorkAreaProc = procedure(AMonitor: PGdkMonitor; ARect: PGdkRectangle); cdecl;
 
+  TGtk4MessageWindow = class
+  public
+    Method: TLCLWndMethod;
+  end;
+
+var
+  FMessageWindows: TFPList;
+
+function MessageWindowOf(AHandle: HWND): TGtk4MessageWindow;
+begin
+  if (AHandle > $FFFF) and (FMessageWindows <> nil) and (FMessageWindows.IndexOf(Pointer(AHandle)) >= 0) then
+    Result := TGtk4MessageWindow(AHandle)
+  else
+    Result := nil;
+end;
+
 function ContextOf(DC: HDC; out AContext: TGtk4DeviceContext): Boolean;
 begin
   Result := Gtk4IsDeviceContext(DC);
@@ -254,7 +272,7 @@ var
   LWidget: TGtk4Widget;
 begin
   LWidget := WidgetOf(AHandle);
-  if LWidget is TGtk4Window then
+  if (LWidget is TGtk4Window) and (TGtk4Window(LWidget).Window <> nil) then
     Result := TGtk4Window(LWidget)
   else
     Result := nil;
@@ -283,14 +301,14 @@ begin
   LPosted := PGtk4PostedMessage(AData);
   try
     try
+      FillChar(LMessage, SizeOf(LMessage), 0);
+      LMessage.Msg := LPosted^.Msg;
+      LMessage.WParam := LPosted^.WParam;
+      LMessage.LParam := LPosted^.LParam;
       if Gtk4IsHandle(LPosted^.Handle) then
-      begin
-        FillChar(LMessage, SizeOf(LMessage), 0);
-        LMessage.Msg := LPosted^.Msg;
-        LMessage.WParam := LPosted^.WParam;
-        LMessage.LParam := LPosted^.LParam;
-        TGtk4Widget(LPosted^.Handle).DeliverMessage(LMessage);
-      end;
+        TGtk4Widget(LPosted^.Handle).DeliverMessage(LMessage)
+      else if MessageWindowOf(LPosted^.Handle) <> nil then
+        MessageWindowOf(LPosted^.Handle).Method(LMessage);
     finally
       Dispose(LPosted);
     end;
@@ -1297,7 +1315,13 @@ begin
   begin
     Result := SizeOf(TLogFont);
     if (Buf <> nil) and (BufSize >= Result) then
+    begin
       Move(TGtk4Font(LObject).LogFont, Buf^, Result);
+      if PLogFont(Buf)^.lfHeight = 0 then
+        PLogFont(Buf)^.lfHeight := -TGtk4Font(LObject).PixelSize;
+      if (PLogFont(Buf)^.lfFaceName[0] = #0) or SameText(PLogFont(Buf)^.lfFaceName, 'default') then
+        StrPLCopy(PLogFont(Buf)^.lfFaceName, TGtk4Font(LObject).FamilyName, LF_FACESIZE - 1);
+    end;
   end
   else if LObject is TGtk4Pen then
   begin
@@ -1754,11 +1778,35 @@ begin
     LContext.Polyline(Points, NumPts);
 end;
 
+function TGtk4WidgetSet.AllocateHWnd(Method: TLCLWndMethod): HWND;
+var
+  LWindow: TGtk4MessageWindow;
+begin
+  LWindow := TGtk4MessageWindow.Create;
+  LWindow.Method := Method;
+  if FMessageWindows = nil then
+    FMessageWindows := TFPList.Create;
+  FMessageWindows.Add(LWindow);
+  Result := HWND(LWindow);
+end;
+
+procedure TGtk4WidgetSet.DeallocateHWnd(Wnd: HWND);
+var
+  LWindow: TGtk4MessageWindow;
+begin
+  LWindow := MessageWindowOf(Wnd);
+  if LWindow <> nil then
+  begin
+    FMessageWindows.Remove(LWindow);
+    LWindow.Free;
+  end;
+end;
+
 function TGtk4WidgetSet.PostMessage(Handle: HWND; Msg: Cardinal; WParam: WParam; LParam: LParam): Boolean;
 var
   LPosted: PGtk4PostedMessage;
 begin
-  Result := Gtk4IsHandle(Handle);
+  Result := Gtk4IsHandle(Handle) or (MessageWindowOf(Handle) <> nil);
   if not Result then
     Exit;
   New(LPosted);
@@ -1774,13 +1822,17 @@ var
   LMessage: TLMessage;
 begin
   Result := 0;
-  if not Gtk4IsHandle(HandleWnd) then
-    Exit;
   FillChar(LMessage, SizeOf(LMessage), 0);
   LMessage.Msg := Msg;
   LMessage.WParam := WParam;
   LMessage.LParam := LParam;
-  Result := TGtk4Widget(HandleWnd).DeliverMessage(LMessage);
+  if Gtk4IsHandle(HandleWnd) then
+    Result := TGtk4Widget(HandleWnd).DeliverMessage(LMessage)
+  else if MessageWindowOf(HandleWnd) <> nil then
+  begin
+    MessageWindowOf(HandleWnd).Method(LMessage);
+    Result := LMessage.Result;
+  end;
 end;
 
 function TGtk4WidgetSet.PtInRegion(RGN: HRGN; X, Y: Integer): Boolean;
@@ -1878,7 +1930,7 @@ begin
   FGlobalCursor := hCursor;
   for I := 0 to Gtk4HandleCount - 1 do
     if Gtk4HandleAt(I) is TGtk4Window then
-      gtk_widget_set_cursor(PGtkWidget(TGtk4Window(Gtk4HandleAt(I)).Window), PGdkCursor(hCursor));
+      gtk_widget_set_cursor(TGtk4Window(Gtk4HandleAt(I)).NativeWidget, PGdkCursor(hCursor));
 end;
 
 function TGtk4WidgetSet.SetRectRgn(aRGN: HRGN; X1, Y1, X2, Y2: Integer): Boolean;
