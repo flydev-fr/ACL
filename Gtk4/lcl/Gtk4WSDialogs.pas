@@ -208,7 +208,10 @@ begin
       ApplyFilters(LDialog, LSource.Filter, LSource.FilterIndex);
     LParent := nil;
     if Gtk4ActiveWindow <> nil then
-      LParent := Gtk4ActiveWindow.Window;
+      LParent := Gtk4ActiveWindow.Window
+    else if (Application.MainForm <> nil) and Application.MainForm.HandleAllocated and
+      (TObject(Application.MainForm.Handle) is TGtk4Window) then
+      LParent := TGtk4Window(Application.MainForm.Handle).Window;
     case LRun.Kind of
       fkOpen: gtk_file_dialog_open(LDialog, LParent, nil, @FileDialogDone, @LRun);
       fkOpenMultiple: gtk_file_dialog_open_multiple(LDialog, LParent, nil, @FileDialogDone, @LRun);

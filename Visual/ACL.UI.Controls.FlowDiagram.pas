@@ -2705,6 +2705,7 @@ end;
 function TACLFlowDiagram.MouseWheel(Direction: TACLMouseWheelDirection;
   Shift: TShiftState; const MousePos: TPoint): Boolean;
 var
+  LAnchor: TPoint;
   LStep: Single;
 begin
   Result := True;
@@ -2713,10 +2714,15 @@ begin
     LStep := -LStep;
   if ssCtrl in Shift then
   begin
+  {$IFDEF LCLGtk4}
+    LAnchor := MousePos;
+  {$ELSE}
+    LAnchor := ScreenToClient(MousePos);
+  {$ENDIF}
     if Direction = mwdUp then
-      SetZoom(FZoom * 1.15, ScreenToClient(MousePos))
+      SetZoom(FZoom * 1.15, LAnchor)
     else
-      SetZoom(FZoom / 1.15, ScreenToClient(MousePos));
+      SetZoom(FZoom / 1.15, LAnchor);
   end
   else if ssShift in Shift then
     ScrollBy(LStep, 0)

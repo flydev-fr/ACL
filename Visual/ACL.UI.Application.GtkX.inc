@@ -51,6 +51,9 @@ type
   begin
     FOnChange := AChangeEvent;
     LError := nil;
+  {$IFDEF LCLGtk4}
+    SetExceptionMask(exAllArithmeticExceptions);
+  {$ENDIF}
     FHandle := g_dbus_proxy_new_for_bus_sync(
       G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, nil,
       'org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop',

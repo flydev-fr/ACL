@@ -390,6 +390,7 @@ var
   LLibrary: TLibHandle;
 begin
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
+  g_set_prgname(PAnsiChar(AnsiString(ChangeFileExt(ExtractFileName(ParamStr(0)), ''))));
   if gtk_init_check() = 0 then
     raise EInterfaceCritical.Create('GTK 4 could not open a display');
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
