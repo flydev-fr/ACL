@@ -5,8 +5,8 @@ unit Gtk4Widgets;
 interface
 
 uses
-  Classes, SysUtils, Types, Math, LCLType, LMessages, LCLProc, Controls, Forms, Graphics, LCLMessageGlue, LazUTF8,
-  gtk4, Gtk4Proc, Gtk4Objects;
+  Classes, SysUtils, Types, Math, dynlibs, LCLType, LMessages, LCLProc, Controls, Forms, Graphics, LCLMessageGlue,
+  LazUTF8, gtk4, Gtk4Proc, Gtk4Objects;
 
 type
   TGtk4Window = class;
@@ -59,8 +59,16 @@ type
     FClampWanted: TSize;
     FFocus: TGtk4Widget;
     FMinSize: TSize;
+    FMoveTime: Int64;
+    FPlaceTicks: Integer;
+    FPlaceTimer: Cardinal;
     FPosition: TPoint;
     FWindow: PGtkWindow;
+    function ContentOffset: TPoint;
+    procedure MoveNative;
+    function NativeScale: Integer;
+    function WantsPosition: Boolean;
+    function XWindow: PtrUInt;
   protected
     procedure Allocated(AWidth, AHeight: Integer); override;
     procedure AttachControllers(ANative: PGtkWidget);
@@ -73,6 +81,8 @@ type
     procedure Activate; virtual;
     function ClampRetry: Boolean;
     function NativeWidget: PGtkWidget; virtual;
+    function PlaceRetry: Boolean;
+    procedure SyncPosition;
     procedure SetBounds(const ARect: TRect); override;
     procedure SetMinSize(AWidth, AHeight: Integer);
     procedure SetTitle(const ATitle: string);
@@ -152,6 +162,18 @@ var
   FEventHooks: array of TGtk4EventHook;
   FHandles: TFPList;
   FHiddenCheck: Cardinal;
+  FX11Display: Pointer;
+  FX11Root: PtrUInt;
+  FX11State: Integer;
+  GdkX11DisplayGetXDisplay: function(ADisplay: Pointer): Pointer; cdecl;
+  GdkX11SurfaceGetXid: function(ASurface: Pointer): PtrUInt; cdecl;
+  XDefaultRootWindowProc: function(ADisplay: Pointer): PtrUInt; cdecl;
+  XFreeProc: function(AData: Pointer): LongInt; cdecl;
+  XMoveWindowProc: function(ADisplay: Pointer; AWindow: PtrUInt; AX, AY: LongInt): LongInt; cdecl;
+  XQueryTreeProc: function(ADisplay: Pointer; AWindow: PtrUInt; ARoot, AParent: PPtrUInt; AChildren: PPointer;
+    ACount: PCardinal): LongInt; cdecl;
+  XTranslateCoordinatesProc: function(ADisplay: Pointer; ASource, ADest: PtrUInt; AX, AY: LongInt; ADestX,
+    ADestY: PLongInt; AChild: PPtrUInt): LongInt; cdecl;
   FIMContext: PGtkIMContext;
   FIMText: string;
   FKeyStates: array[Byte] of Boolean;
@@ -159,6 +181,8 @@ var
   FParentClass: PGtkWidgetClass;
   FPopupCss: PGtkCssProvider;
   FScrollRest: Double;
+
+procedure SyncWindowPositions; forward;
 
 procedure Gtk4HandleException;
 begin
@@ -875,7 +899,11 @@ begin
   LType := gdk_event_get_event_type(AEvent);
   case LType of
     GDK_MOTION_NOTIFY, GDK_BUTTON_PRESS, GDK_BUTTON_RELEASE, GDK_SCROLL:
-      Result := HandleMouse(AWindow, AEvent, LType);
+      begin
+        SyncWindowPositions;
+        if Gtk4IsHandle(PtrUInt(AWindow)) then
+          Result := HandleMouse(AWindow, AEvent, LType);
+      end;
     GDK_KEY_PRESS:
       Result := HandleKey(AWindow, AEvent, True);
     GDK_KEY_RELEASE:
@@ -925,6 +953,70 @@ begin
   try
     if Gtk4IsHandle(PtrUInt(AData)) then
       TGtk4Window(AData).ActiveChanged;
+  except
+    Gtk4HandleException;
+  end;
+end;
+
+function X11Ready: Boolean;
+var
+  LDisplay: PGdkDisplay;
+  LGtk: TLibHandle;
+  LType: GType;
+  LX: TLibHandle;
+begin
+  if FX11State = 0 then
+  begin
+    FX11State := -1;
+    LDisplay := gdk_display_get_default;
+    LType := g_type_from_name('GdkX11Display');
+    if (LDisplay <> nil) and (LType <> 0) and (g_type_check_instance_is_a(PGTypeInstance(LDisplay), LType) <> 0) then
+    begin
+      LGtk := LoadLibrary('libgtk-4.so.1');
+      LX := LoadLibrary('libX11.so.6');
+      if (LGtk <> NilHandle) and (LX <> NilHandle) then
+      begin
+        Pointer(GdkX11DisplayGetXDisplay) := GetProcAddress(LGtk, 'gdk_x11_display_get_xdisplay');
+        Pointer(GdkX11SurfaceGetXid) := GetProcAddress(LGtk, 'gdk_x11_surface_get_xid');
+        Pointer(XDefaultRootWindowProc) := GetProcAddress(LX, 'XDefaultRootWindow');
+        Pointer(XFreeProc) := GetProcAddress(LX, 'XFree');
+        Pointer(XMoveWindowProc) := GetProcAddress(LX, 'XMoveWindow');
+        Pointer(XQueryTreeProc) := GetProcAddress(LX, 'XQueryTree');
+        Pointer(XTranslateCoordinatesProc) := GetProcAddress(LX, 'XTranslateCoordinates');
+        if Assigned(GdkX11DisplayGetXDisplay) and Assigned(GdkX11SurfaceGetXid) and Assigned(XDefaultRootWindowProc) and
+          Assigned(XFreeProc) and Assigned(XMoveWindowProc) and Assigned(XQueryTreeProc) and
+          Assigned(XTranslateCoordinatesProc) then
+        begin
+          FX11Display := GdkX11DisplayGetXDisplay(LDisplay);
+          if FX11Display <> nil then
+          begin
+            FX11Root := XDefaultRootWindowProc(FX11Display);
+            FX11State := 1;
+          end;
+        end;
+      end;
+    end;
+  end;
+  Result := FX11State = 1;
+end;
+
+procedure SyncWindowPositions;
+var
+  I: Integer;
+begin
+  if (FHandles = nil) or not X11Ready then
+    Exit;
+  for I := FHandles.Count - 1 downto 0 do
+    if (I < FHandles.Count) and (TObject(FHandles[I]) is TGtk4Window) then
+      TGtk4Window(FHandles[I]).SyncPosition;
+end;
+
+function WindowPlaceTimer(AData: gpointer): gboolean; cdecl;
+begin
+  Result := 0;
+  try
+    if Gtk4IsHandle(PtrUInt(AData)) and TGtk4Window(AData).PlaceRetry then
+      Result := 1;
   except
     Gtk4HandleException;
   end;
@@ -1398,6 +1490,11 @@ begin
     g_source_remove(FClampTimer);
     FClampTimer := 0;
   end;
+  if FPlaceTimer <> 0 then
+  begin
+    g_source_remove(FPlaceTimer);
+    FPlaceTimer := 0;
+  end;
   LWindow := FWindow;
   FWindow := nil;
   if LWindow <> nil then
@@ -1468,6 +1565,165 @@ begin
   gtk_window_present(FWindow);
 end;
 
+function TGtk4Window.XWindow: PtrUInt;
+var
+  LSurface: PGdkSurface;
+begin
+  Result := 0;
+  if (FWindow = nil) or not X11Ready then
+    Exit;
+  LSurface := gtk_native_get_surface(PGtkNative(FWindow));
+  if LSurface <> nil then
+    Result := GdkX11SurfaceGetXid(LSurface);
+end;
+
+function TGtk4Window.NativeScale: Integer;
+begin
+  Result := Max(1, gtk_widget_get_scale_factor(PGtkWidget(FWindow)));
+end;
+
+function TGtk4Window.ContentOffset: TPoint;
+var
+  LNativeX: Double;
+  LNativeY: Double;
+  LX: Double;
+  LY: Double;
+begin
+  LNativeX := 0;
+  LNativeY := 0;
+  LX := 0;
+  LY := 0;
+  gtk_native_get_surface_transform(PGtkNative(FWindow), @LNativeX, @LNativeY);
+  gtk_widget_translate_coordinates(FWidget, PGtkWidget(FWindow), 0, 0, @LX, @LY);
+  Result := Point(Round(LNativeX + LX), Round(LNativeY + LY));
+end;
+
+function TGtk4Window.WantsPosition: Boolean;
+begin
+  Result := (FLCLObject is TCustomForm) and not (TCustomForm(FLCLObject).Position in [poDefault, poDefaultPosOnly]);
+end;
+
+procedure TGtk4Window.MoveNative;
+var
+  LChild: PtrUInt;
+  LChildren: Pointer;
+  LCount: Cardinal;
+  LFrame: PtrUInt;
+  LFrameX: LongInt;
+  LFrameY: LongInt;
+  LOffset: TPoint;
+  LParent: PtrUInt;
+  LRoot: PtrUInt;
+  LScale: Integer;
+  LWindow: PtrUInt;
+begin
+  LWindow := XWindow;
+  if LWindow = 0 then
+    Exit;
+  LFrame := LWindow;
+  repeat
+    LChildren := nil;
+    LParent := 0;
+    LRoot := 0;
+    LCount := 0;
+    if XQueryTreeProc(FX11Display, LFrame, @LRoot, @LParent, @LChildren, @LCount) = 0 then
+      Break;
+    if LChildren <> nil then
+      XFreeProc(LChildren);
+    if (LParent = 0) or (LParent = LRoot) then
+      Break;
+    LFrame := LParent;
+  until False;
+  LFrameX := 0;
+  LFrameY := 0;
+  if LFrame <> LWindow then
+    XTranslateCoordinatesProc(FX11Display, LWindow, LFrame, 0, 0, @LFrameX, @LFrameY, @LChild);
+  LScale := NativeScale;
+  LOffset := ContentOffset;
+  XMoveWindowProc(FX11Display, LWindow, (FPosition.X - LOffset.X) * LScale - LFrameX,
+    (FPosition.Y - LOffset.Y) * LScale - LFrameY);
+  FMoveTime := g_get_monotonic_time;
+end;
+
+procedure TGtk4Window.SyncPosition;
+var
+  LChild: PtrUInt;
+  LNew: TPoint;
+  LOffset: TPoint;
+  LScale: Integer;
+  LWindow: PtrUInt;
+  LX: LongInt;
+  LY: LongInt;
+begin
+  if (FWindow = nil) or (gtk_widget_get_mapped(PGtkWidget(FWindow)) = 0) then
+    Exit;
+  LWindow := XWindow;
+  if LWindow = 0 then
+    Exit;
+  LX := 0;
+  LY := 0;
+  if XTranslateCoordinatesProc(FX11Display, LWindow, FX11Root, 0, 0, @LX, @LY, @LChild) = 0 then
+    Exit;
+  LScale := NativeScale;
+  LOffset := ContentOffset;
+  LNew := Point(LX div LScale + LOffset.X, LY div LScale + LOffset.Y);
+  if FMoveTime <> 0 then
+  begin
+    if ((LNew.X <> FPosition.X) or (LNew.Y <> FPosition.Y)) and (g_get_monotonic_time - FMoveTime < 500000) then
+      Exit;
+    FMoveTime := 0;
+  end;
+  if (LNew.X = FPosition.X) and (LNew.Y = FPosition.Y) then
+    Exit;
+  FPosition := LNew;
+  OffsetRect(FBounds, LNew.X - FBounds.Left, LNew.Y - FBounds.Top);
+  LCLSendMoveMsg(FLCLObject, LNew.X, LNew.Y, Move_SourceIsInterface);
+end;
+
+function TGtk4Window.PlaceRetry: Boolean;
+var
+  LChildren: Pointer;
+  LCount: Cardinal;
+  LParent: PtrUInt;
+  LRoot: PtrUInt;
+  LWindow: PtrUInt;
+begin
+  Inc(FPlaceTicks);
+  Result := FPlaceTicks < 40;
+  LWindow := XWindow;
+  if (FWindow <> nil) and (LWindow <> 0) and (gtk_widget_get_mapped(PGtkWidget(FWindow)) <> 0) then
+  begin
+    if FPlaceTicks > 0 then
+    begin
+      LChildren := nil;
+      LParent := 0;
+      LRoot := 0;
+      LCount := 0;
+      if XQueryTreeProc(FX11Display, LWindow, @LRoot, @LParent, @LChildren, @LCount) <> 0 then
+      begin
+        if LChildren <> nil then
+          XFreeProc(LChildren);
+        if (LParent <> LRoot) or (FPlaceTicks > 8) then
+        begin
+          FPlaceTicks := -100;
+          if WantsPosition then
+            MoveNative;
+        end;
+      end;
+    end
+    else
+      SyncPosition;
+  end;
+  if FPlaceTicks = -60 then
+    Result := False;
+  if not Result then
+  begin
+    FPlaceTimer := 0;
+    if FPlaceTicks > 0 then
+      FPlaceTicks := -1;
+  end;
+end;
+
 function TGtk4Window.ClampRetry: Boolean;
 begin
   Result := False;
@@ -1528,6 +1784,12 @@ var
   LHeight: Integer;
   LWidth: Integer;
 begin
+  if ((ARect.Left <> FPosition.X) or (ARect.Top <> FPosition.Y)) and (Gtk4AllocateDepth = 0) and (FWindow <> nil) and
+    (FPlaceTicks < 0) and (gtk_widget_get_mapped(PGtkWidget(FWindow)) <> 0) then
+  begin
+    FPosition := ARect.TopLeft;
+    MoveNative;
+  end;
   FPosition := ARect.TopLeft;
   LWidth := Max(1, ARect.Right - ARect.Left);
   LHeight := Max(1, ARect.Bottom - ARect.Top);
@@ -1565,6 +1827,11 @@ begin
   begin
     gtk_widget_set_visible(FWidget, 1);
     gtk_window_present(FWindow);
+    if X11Ready and (FPlaceTimer = 0) then
+    begin
+      FPlaceTicks := 0;
+      FPlaceTimer := g_timeout_add(25, @WindowPlaceTimer, Self);
+    end;
   end
   else
   begin
