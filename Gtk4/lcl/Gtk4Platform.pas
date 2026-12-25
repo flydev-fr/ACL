@@ -18,6 +18,9 @@ function Gtk4WinPrimaryScale: Integer;
 procedure Gtk4WinSetTopMost(AWindow: PtrUInt; AValue: Boolean);
 function Gtk4WinSurfaceHandle(ASurface: PGdkSurface): PtrUInt;
 function Gtk4WinWorkAreaProc: Pointer;
+
+var
+  Gtk4WinFixedLogicalDpi: Boolean;
 {$ENDIF}
 
 implementation

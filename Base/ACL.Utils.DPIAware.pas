@@ -95,6 +95,9 @@ uses
 {$ELSEIF DEFINED(MSWINDOWS)}
   ACL.Utils.Common,
 {$ENDIF}
+{$IF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+  Gtk4Platform,
+{$ENDIF}
   {System.}SysUtils;
 
 {$IF DEFINED(USE_VCL)}
@@ -131,6 +134,9 @@ begin
     if GetDpiForMonitor(LMon, TMonitorDpiType.MDT_EFFECTIVE_DPI, LDpi, LDpi) = S_OK then
       Exit(LDpi);
   end;
+{$ELSEIF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+begin
+  Exit(Gtk4WinLogicalDpi);
 {$ELSE}
 begin
 {$ENDIF}
@@ -295,4 +301,8 @@ begin
     Result := AValue;
 end;
 
+{$IF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+initialization
+  Gtk4WinFixedLogicalDpi := True;
+{$ENDIF}
 end.

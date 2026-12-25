@@ -395,7 +395,10 @@ begin
   if gtk_init_check() = 0 then
     raise EInterfaceCritical.Create('GTK 4 could not open a display');
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
-  {$IFDEF MSWINDOWS}Gtk4LogicalDpi := Gtk4WinLogicalDpi;{$ENDIF}
+  {$IFDEF MSWINDOWS}
+  if not Gtk4WinFixedLogicalDpi then
+    Gtk4LogicalDpi := Gtk4WinLogicalDpi;
+  {$ENDIF}
   ScreenInfo.PixelsPerInchX := Gtk4LogicalDpi;
   ScreenInfo.PixelsPerInchY := Gtk4LogicalDpi;
   ScreenInfo.ColorDepth := 32;

@@ -86,7 +86,7 @@ begin
     FController.DarkMode := TACLBoolean.True
   else
     FController.DarkMode := TACLBoolean.False;
-  FController.TargetDPI := StrToIntDef(GetEnvironmentVariable('ACLTEST_DPI'), 96);
+  FController.TargetDPI := TestDpi;
 
   FPanel := TACLPanel.Create(Self);
   FPanel.Parent := AHost;
@@ -210,7 +210,7 @@ end;
 
 function TestDpi: Integer;
 begin
-  Result := StrToIntDef(GetEnvironmentVariable('ACLTEST_DPI'), 96);
+  Result := StrToIntDef(GetEnvironmentVariable('ACLTEST_DPI'), {$IFDEF MSWINDOWS}0{$ELSE}96{$ENDIF});
 end;
 
 constructor TPlainForm.Create(AOwner: TComponent);
