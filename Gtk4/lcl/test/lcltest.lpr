@@ -406,6 +406,9 @@ begin
     VK_F2: FBoxB.Visible := not FBoxB.Visible;
     VK_F3: FBoxB.Enabled := not FBoxB.Enabled;
     VK_F5: Application.QueueAsyncCall(@AsyncCall, 1);
+    VK_F4: SetBounds(Left + 50, Top + 30, Width, Height);
+    VK_F9: Log(Format('pos %d,%d cursor %d,%d ppi %d', [Left, Top, Mouse.CursorPos.X, Mouse.CursorPos.Y,
+      Screen.PixelsPerInch]));
     VK_F6:
       if FBoxC = nil then
       begin

@@ -1,1 +1,3 @@
 build.sh text eol=lf
+build-win64.sh text eol=lf
+lclbase-win64.sh text eol=lf

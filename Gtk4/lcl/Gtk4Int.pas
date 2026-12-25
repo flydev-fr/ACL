@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, Types, Math, dynlibs,
   InterfaceBase, LCLType, LCLProc, LMessages, LCLPlatformDef, LCLMessageGlue, Controls, Forms, Graphics, GraphType,
-  gtk4, Gtk4Proc, Gtk4Objects, Gtk4Widgets;
+  gtk4, Gtk4Platform, Gtk4Proc, Gtk4Objects, Gtk4Widgets;
 
 type
   TGtk4Timer = class
@@ -390,15 +390,18 @@ var
   LLibrary: TLibHandle;
 begin
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
+  {$IFDEF MSWINDOWS}Gtk4WinBeforeInit;{$ENDIF}
   g_set_prgname(PAnsiChar(AnsiString(ChangeFileExt(ExtractFileName(ParamStr(0)), ''))));
   if gtk_init_check() = 0 then
     raise EInterfaceCritical.Create('GTK 4 could not open a display');
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
+  {$IFDEF MSWINDOWS}Gtk4LogicalDpi := Gtk4WinLogicalDpi;{$ENDIF}
   ScreenInfo.PixelsPerInchX := Gtk4LogicalDpi;
   ScreenInfo.PixelsPerInchY := Gtk4LogicalDpi;
   ScreenInfo.ColorDepth := 32;
   ScreenInfo.Initialized := True;
   WakeMainThread := @WakeMainThreadHandler;
+  {$IFDEF MSWINDOWS}FWorkAreaProc := Gtk4WinWorkAreaProc;{$ENDIF}
   if Gtk4IsInstanceOf(gdk_display_get_default, 'GdkX11Display') then
   begin
     LLibrary := LoadLibrary(LIB_GTK4);

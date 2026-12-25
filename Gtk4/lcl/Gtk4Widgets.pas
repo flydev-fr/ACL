@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Types, Math, dynlibs, LCLType, LMessages, LCLProc, Controls, Forms, Graphics, LCLMessageGlue,
-  LazUTF8, gtk4, Gtk4Proc, Gtk4Objects;
+  LazUTF8, gtk4, Gtk4Platform, Gtk4Proc, Gtk4Objects;
 
 type
   TGtk4Window = class;
@@ -390,6 +390,10 @@ end;
 
 function Gtk4CursorPos: TPoint;
 begin
+  {$IFDEF MSWINDOWS}
+  if Gtk4WinCursorPos(Result) then
+    Exit;
+  {$ENDIF}
   if Gtk4PointerWindow <> nil then
   begin
     Result.X := Gtk4PointerWindow.FPosition.X + Gtk4PointerPos.X;
@@ -965,6 +969,7 @@ var
   LType: GType;
   LX: TLibHandle;
 begin
+  {$IFDEF MSWINDOWS}Exit(True);{$ENDIF}
   if FX11State = 0 then
   begin
     FX11State := -1;
@@ -1574,7 +1579,7 @@ begin
     Exit;
   LSurface := gtk_native_get_surface(PGtkNative(FWindow));
   if LSurface <> nil then
-    Result := GdkX11SurfaceGetXid(LSurface);
+    Result := {$IFDEF MSWINDOWS}Gtk4WinSurfaceHandle(LSurface){$ELSE}GdkX11SurfaceGetXid(LSurface){$ENDIF};
 end;
 
 function TGtk4Window.NativeScale: Integer;
@@ -1620,6 +1625,13 @@ begin
   LWindow := XWindow;
   if LWindow = 0 then
     Exit;
+  {$IFDEF MSWINDOWS}
+  LScale := NativeScale;
+  LOffset := ContentOffset;
+  Gtk4WinMoveClient(LWindow, (FPosition.X - LOffset.X) * LScale, (FPosition.Y - LOffset.Y) * LScale);
+  FMoveTime := g_get_monotonic_time;
+  Exit;
+  {$ENDIF}
   LFrame := LWindow;
   repeat
     LChildren := nil;
@@ -1662,8 +1674,13 @@ begin
     Exit;
   LX := 0;
   LY := 0;
+  {$IFDEF MSWINDOWS}
+  if not Gtk4WinClientOrigin(LWindow, LX, LY) then
+    Exit;
+  {$ELSE}
   if XTranslateCoordinatesProc(FX11Display, LWindow, FX11Root, 0, 0, @LX, @LY, @LChild) = 0 then
     Exit;
+  {$ENDIF}
   LScale := NativeScale;
   LOffset := ContentOffset;
   LNew := Point(LX div LScale + LOffset.X, LY div LScale + LOffset.Y);
@@ -1695,6 +1712,12 @@ begin
   begin
     if FPlaceTicks > 0 then
     begin
+      {$IFDEF MSWINDOWS}
+      FPlaceTicks := -100;
+      if WantsPosition then
+        MoveNative;
+      Exit(True);
+      {$ENDIF}
       LChildren := nil;
       LParent := 0;
       LRoot := 0;

@@ -7,8 +7,13 @@ interface
 uses
   Classes, SysUtils, Types, LCLType, gtk4;
 
+{$IFDEF MSWINDOWS}
+var
+  Gtk4LogicalDpi: Integer = 96;
+{$ELSE}
 const
   Gtk4LogicalDpi = 96;
+{$ENDIF}
 
 function Gtk4SysColor(AIndex: Integer): TColorRef;
 function Gtk4ColorToRGB(AColor: TColorRef): TColorRef;
