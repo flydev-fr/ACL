@@ -2194,6 +2194,7 @@ end;
 procedure TACLChatView.DrawRoundRect(const R: TRect; ARadius: Integer; AFill, AStroke: TAlphaColor);
 var
   LPath: TACL2DRenderPath;
+  LRadius: Single;
   LRect: TRect;
 begin
   if R.IsEmpty then
@@ -2206,7 +2207,26 @@ begin
   end;
   LPath := ExPainter.CreatePath;
   try
-    LPath.AddRoundRect(LRect, ARadius, ARadius);
+    // AddRoundRect limits a radius to a third of the side: a pill builds its own path.
+    if ARadius * 3 > Min(LRect.Width, LRect.Height) then
+    begin
+      LRadius := Min(ARadius, Min(LRect.Width, LRect.Height) / 2);
+      LPath.FigureStart;
+      try
+        LPath.AddLine(LRect.Left + LRadius, LRect.Top, LRect.Right - LRadius, LRect.Top);
+        LPath.AddArc(LRect.Right - LRadius, LRect.Top + LRadius, LRadius, LRadius, 270, 90);
+        LPath.AddLine(LRect.Right, LRect.Top + LRadius, LRect.Right, LRect.Bottom - LRadius);
+        LPath.AddArc(LRect.Right - LRadius, LRect.Bottom - LRadius, LRadius, LRadius, 0, 90);
+        LPath.AddLine(LRect.Right - LRadius, LRect.Bottom, LRect.Left + LRadius, LRect.Bottom);
+        LPath.AddArc(LRect.Left + LRadius, LRect.Bottom - LRadius, LRadius, LRadius, 90, 90);
+        LPath.AddLine(LRect.Left, LRect.Bottom - LRadius, LRect.Left, LRect.Top + LRadius);
+        LPath.AddArc(LRect.Left + LRadius, LRect.Top + LRadius, LRadius, LRadius, 180, 90);
+      finally
+        LPath.FigureClose;
+      end;
+    end
+    else
+      LPath.AddRoundRect(LRect, ARadius, ARadius);
     if AFill <> TAlphaColor.None then
       ExPainter.FillPath(LPath, AFill);
     if AStroke <> TAlphaColor.None then
