@@ -1504,6 +1504,10 @@ var
   LRender: TACLFlowRenderMode;
   LRouting: TACLFlowLinkRouting;
   LState: TACLFlowNodeState;
+  LPaths: array of TACLFlowPointArray;
+  LBounds: TRectF;
+  LCount, LSteps, I, J, K: Integer;
+  LCrossed: Boolean;
 
   function Split(const AText: string; ASeparator: Char; out ARest: string): string;
   var
@@ -1754,8 +1758,40 @@ begin
   else if LName = 'add' then
   begin
     LKind := FPalette.Kinds.Find(LValue);
-    if FPalette.AddToDiagram(LKind) = nil then
-      Log('Orchestration: the palette added nothing.');
+    // The links as they run before the card comes: the place it takes must be clear of them.
+    FFlow.Data.Validate;
+    SetLength(LPaths, FFlow.Data.Links.Count);
+    for I := 0 to High(LPaths) do
+      LPaths[I] := Copy(FFlow.Data.Links[I].Points);
+    LNode := FPalette.AddToDiagram(LKind);
+    if LNode = nil then
+      Log('Orchestration: the palette added nothing.')
+    else
+    begin
+      LBounds := TRectF.Create(LNode.Bounds);
+      LCount := 0;
+      for I := 0 to High(LPaths) do
+      begin
+        LCrossed := False;
+        for J := 0 to High(LPaths[I]) - 1 do
+        begin
+          LSteps := Max(1, Ceil(LPaths[I][J].Distance(LPaths[I][J + 1])));
+          for K := 0 to LSteps do
+            if LBounds.Contains(TPointF.Create(
+              LPaths[I][J].X + (LPaths[I][J + 1].X - LPaths[I][J].X) * K / LSteps,
+              LPaths[I][J].Y + (LPaths[I][J + 1].Y - LPaths[I][J].Y) * K / LSteps))
+            then
+              LCrossed := True;
+        end;
+        Inc(LCount, Ord(LCrossed));
+      end;
+      LSteps := 0;
+      for LOther in FFlow.Data.Nodes do
+        if (LOther <> LNode) and LOther.Bounds.IntersectsWith(LNode.Bounds) then
+          Inc(LSteps);
+      Log(Format('Orchestration: %s landed at %d, %d (%dx%d): %d links ran through that place, %d cards under it.',
+        [LNode.Id, LNode.Left, LNode.Top, LNode.Width, LNode.Height, LCount, LSteps]));
+    end;
   end
   else if LName = 'drop' then
   begin
