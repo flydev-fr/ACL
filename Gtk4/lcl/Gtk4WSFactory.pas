@@ -90,7 +90,7 @@ function RegisterLazDeviceAPIs: Boolean;
 implementation
 
 uses
-  ImgList, Menus, Dialogs, ExtCtrls, WSImgList, WSMenus, WSDialogs, WSExtCtrls, WSControls, Gtk4WSControls, Gtk4WSForms;
+  ImgList, Menus, Dialogs, ExtCtrls, WSImgList, WSMenus, WSDialogs, WSExtCtrls, WSControls, Gtk4WSControls, Gtk4WSForms, Gtk4WSDialogs;
 
 function RegisterCustomImageListResolution: Boolean; alias : 'WSRegisterCustomImageListResolution';
 begin
@@ -193,22 +193,26 @@ end;
 
 function RegisterFileDialog: Boolean; alias : 'WSRegisterFileDialog';
 begin
-  Result := False;
+  RegisterWSComponent(TFileDialog, TGtk4WSFileDialog);
+  Result := True;
 end;
 
 function RegisterOpenDialog: Boolean; alias : 'WSRegisterOpenDialog';
 begin
-  Result := False;
+  RegisterWSComponent(TOpenDialog, TGtk4WSOpenDialog);
+  Result := True;
 end;
 
 function RegisterSaveDialog: Boolean; alias : 'WSRegisterSaveDialog';
 begin
-  Result := False;
+  RegisterWSComponent(TSaveDialog, TGtk4WSSaveDialog);
+  Result := True;
 end;
 
 function RegisterSelectDirectoryDialog: Boolean; alias : 'WSRegisterSelectDirectoryDialog';
 begin
-  Result := False;
+  RegisterWSComponent(TSelectDirectoryDialog, TGtk4WSSelectDirectoryDialog);
+  Result := True;
 end;
 
 function RegisterColorDialog: Boolean; alias : 'WSRegisterColorDialog';

@@ -572,6 +572,7 @@ end;
 function TGtk4WidgetSet.StretchMaskBlt(DestDC: HDC; X, Y, Width, Height: Integer; SrcDC: HDC; XSrc, YSrc, SrcWidth,
   SrcHeight: Integer; Mask: HBITMAP; XMask, YMask: Integer; Rop: DWORD): Boolean;
 var
+  LCapture: Pcairo_surface_t;
   LDest: TGtk4DeviceContext;
   LSource: TGtk4DeviceContext;
 begin
@@ -587,7 +588,16 @@ begin
       LDest.FillRect(Bounds(X, Y, Width, Height), LDest.Brush);
   else
     Result := ContextOf(SrcDC, LSource) and (LSource.Surface <> LDest.Surface);
-    if Result then
+    if Result and LSource.Screen and Assigned(Gtk4CaptureScreen) then
+    begin
+      LCapture := Gtk4CaptureScreen(Bounds(XSrc, YSrc, Abs(SrcWidth), Abs(SrcHeight)));
+      if LCapture <> nil then
+      begin
+        LDest.DrawSurface(LCapture, X, Y, Width, Height, 0, 0, SrcWidth, SrcHeight);
+        cairo_surface_destroy(LCapture);
+      end;
+    end
+    else if Result then
       LDest.DrawSurface(LSource.Surface, X, Y, Width, Height, XSrc + LSource.Offset.X, YSrc + LSource.Offset.Y,
         SrcWidth, SrcHeight);
   end;
@@ -676,7 +686,7 @@ end;
 
 function TGtk4WidgetSet.CreateEllipticRgn(X1, Y1, X2, Y2: Integer): HRGN;
 begin
-  Result := CreateRectRgn(X1, Y1, X2, Y2);
+  Result := HRGN(TGtk4Region.CreateOwned(Gtk4EllipseRegion(Rect(X1, Y1, X2, Y2))));
 end;
 
 function TGtk4WidgetSet.CreateFontIndirect(const LogFont: TLogFont): HFONT;
@@ -711,21 +721,8 @@ begin
 end;
 
 function TGtk4WidgetSet.CreatePolygonRgn(Points: PPoint; NumPts: Integer; FillMode: integer): HRGN;
-var
-  I: Integer;
-  LRect: TRect;
 begin
-  if NumPts <= 0 then
-    Exit(CreateEmptyRegion);
-  LRect := Rect(Points[0].X, Points[0].Y, Points[0].X, Points[0].Y);
-  for I := 1 to NumPts - 1 do
-  begin
-    LRect.Left := Min(LRect.Left, Points[I].X);
-    LRect.Top := Min(LRect.Top, Points[I].Y);
-    LRect.Right := Max(LRect.Right, Points[I].X);
-    LRect.Bottom := Max(LRect.Bottom, Points[I].Y);
-  end;
-  Result := HRGN(TGtk4Region.CreateRect(LRect));
+  Result := HRGN(TGtk4Region.CreateOwned(Gtk4PolygonRegion(Points, NumPts, FillMode = WINDING)));
 end;
 
 function TGtk4WidgetSet.CreateRectRgn(X1, Y1, X2, Y2: Integer): HRGN;
@@ -735,7 +732,7 @@ end;
 
 function TGtk4WidgetSet.CreateRoundRectRgn(X1, Y1, X2, Y2, nWidthEllipse, nHeightEllipse: Integer): HRGN;
 begin
-  Result := CreateRectRgn(X1, Y1, X2, Y2);
+  Result := HRGN(TGtk4Region.CreateOwned(Gtk4RoundRectRegion(Rect(X1, Y1, X2, Y2), nWidthEllipse, nHeightEllipse)));
 end;
 
 function TGtk4WidgetSet.CreateEmptyRegion: hRGN;
@@ -1229,6 +1226,7 @@ var
 begin
   LContext := TGtk4DeviceContext.CreateMemory;
   LContext.Owner := WidgetOf(hWnd);
+  LContext.Screen := hWnd = 0;
   Result := HDC(LContext);
 end;
 
@@ -2253,9 +2251,16 @@ end;
 
 function TGtk4WidgetSet.RawImage_FromDevice(out ARawImage: TRawImage; ADC: HDC; const ARect: TRect): Boolean;
 var
+  LCapture: Pcairo_surface_t;
   LContext: TGtk4DeviceContext;
 begin
-  if ContextOf(ADC, LContext) then
+  if ContextOf(ADC, LContext) and LContext.Screen and Assigned(Gtk4CaptureScreen) then
+  begin
+    LCapture := Gtk4CaptureScreen(ARect);
+    Result := Gtk4RawImageFromSurface(ARawImage, LCapture, 24, nil);
+    cairo_surface_destroy(LCapture);
+  end
+  else if ContextOf(ADC, LContext) then
     Result := Gtk4RawImageFromSurface(ARawImage, LContext.Surface, 24, @ARect)
   else
   begin

@@ -52,6 +52,11 @@ type
 
   TGtk4Window = class(TGtk4Widget)
   private
+    FClampDone: Boolean;
+    FClampGot: TSize;
+    FClampTimer: Cardinal;
+    FClampTries: Integer;
+    FClampWanted: TSize;
     FFocus: TGtk4Widget;
     FMinSize: TSize;
     FPosition: TPoint;
@@ -66,6 +71,7 @@ type
     destructor Destroy; override;
     procedure ActiveChanged;
     procedure Activate; virtual;
+    function ClampRetry: Boolean;
     function NativeWidget: PGtkWidget; virtual;
     procedure SetBounds(const ARect: TRect); override;
     procedure SetMinSize(AWidth, AHeight: Integer);
@@ -145,6 +151,7 @@ var
   FClickTime: Cardinal;
   FEventHooks: array of TGtk4EventHook;
   FHandles: TFPList;
+  FHiddenCheck: Cardinal;
   FIMContext: PGtkIMContext;
   FIMText: string;
   FKeyStates: array[Byte] of Boolean;
@@ -712,6 +719,9 @@ begin
   end;
   if LTarget = nil then
     Exit;
+  if (AType = GDK_MOTION_NOTIFY) and ((Gtk4MouseDown <> nil) or (Gtk4Capture <> nil)) and
+    (Gtk4PointerWindow = AWindow) and (Gtk4PointerPos.X = LPoint.X) and (Gtk4PointerPos.Y = LPoint.Y) then
+    Exit(True);
   Result := True;
   Gtk4PointerWindow := AWindow;
   Gtk4PointerPos := LPoint;
@@ -918,6 +928,103 @@ begin
   except
     Gtk4HandleException;
   end;
+end;
+
+function MonitorFits(AWidth, AHeight: Integer): Boolean;
+var
+  I: Cardinal;
+  LCount: Cardinal;
+  LList: PGListModel;
+  LMonitor: PGdkMonitor;
+  LRect: GdkRectangle;
+begin
+  Result := False;
+  LList := gdk_display_get_monitors(gdk_display_get_default);
+  if LList = nil then
+    Exit;
+  LCount := g_list_model_get_n_items(LList);
+  I := 0;
+  while (I < LCount) and not Result do
+  begin
+    LMonitor := PGdkMonitor(g_list_model_get_item(LList, I));
+    if LMonitor <> nil then
+    begin
+      gdk_monitor_get_geometry(LMonitor, @LRect);
+      Result := (LRect.width >= AWidth) and (LRect.height >= AHeight);
+      g_object_unref(LMonitor);
+    end;
+    Inc(I);
+  end;
+end;
+
+function WindowClampTimer(AData: gpointer): gboolean; cdecl;
+begin
+  Result := 0;
+  try
+    if Gtk4IsHandle(PtrUInt(AData)) and TGtk4Window(AData).ClampRetry then
+      Result := 1;
+  except
+    Gtk4HandleException;
+  end;
+end;
+
+procedure DrawWidgetTree(AWidget: TGtk4Widget; ACairo: Pcairo_t);
+var
+  LChild: PGtkWidget;
+  LHandle: TGtk4Widget;
+begin
+  cairo_save(ACairo);
+  cairo_new_path(ACairo);
+  cairo_rectangle(ACairo, 0, 0, AWidget.FBounds.Right - AWidget.FBounds.Left, AWidget.FBounds.Bottom - AWidget.FBounds.Top);
+  cairo_clip(ACairo);
+  if AWidget.FPaintNode <> nil then
+    gsk_render_node_draw(AWidget.FPaintNode, ACairo);
+  LChild := gtk_widget_get_first_child(AWidget.FWidget);
+  while LChild <> nil do
+  begin
+    if (g_type_check_instance_is_a(PGTypeInstance(LChild), Gtk4LCLWidgetGetType) <> 0) and
+      (gtk_widget_get_visible(LChild) <> 0) then
+    begin
+      LHandle := PGtk4LCLWidget(LChild)^.Handle;
+      if LHandle <> nil then
+      begin
+        cairo_save(ACairo);
+        cairo_translate(ACairo, LHandle.FBounds.Left, LHandle.FBounds.Top);
+        DrawWidgetTree(LHandle, ACairo);
+        cairo_restore(ACairo);
+      end;
+    end;
+    LChild := gtk_widget_get_next_sibling(LChild);
+  end;
+  cairo_restore(ACairo);
+end;
+
+function CaptureScreen(const ARect: TRect): Pcairo_surface_t;
+var
+  I: Integer;
+  LCairo: Pcairo_t;
+  LPass: Boolean;
+  LWindow: TGtk4Window;
+begin
+  Result := cairo_image_surface_create(CAIRO_FORMAT_RGB24, Max(1, ARect.Right - ARect.Left), Max(1, ARect.Bottom - ARect.Top));
+  if FHandles = nil then
+    Exit;
+  LCairo := cairo_create(Result);
+  for LPass := False to True do
+    for I := 0 to FHandles.Count - 1 do
+      if (TObject(FHandles[I]) is TGtk4Window) and ((TObject(FHandles[I]) is TGtk4Popup) = LPass) then
+      begin
+        LWindow := TGtk4Window(FHandles[I]);
+        if gtk_widget_get_mapped(LWindow.FWidget) <> 0 then
+        begin
+          cairo_save(LCairo);
+          cairo_translate(LCairo, LWindow.FPosition.X - ARect.Left, LWindow.FPosition.Y - ARect.Top);
+          DrawWidgetTree(LWindow, LCairo);
+          cairo_restore(LCairo);
+        end;
+      end;
+  cairo_destroy(LCairo);
+  cairo_surface_flush(Result);
 end;
 
 constructor TGtk4Widget.Create(ALCLObject: TWinControl; const AParams: TCreateParams);
@@ -1168,8 +1275,38 @@ begin
   gtk_widget_set_sensitive(FWidget, Ord(AValue));
 end;
 
+function HiddenCheck(AData: gpointer): gboolean; cdecl;
+
+  function Gone(AWidget: TGtk4Widget): Boolean;
+  begin
+    Result := (AWidget <> nil) and (gtk_widget_get_mapped(AWidget.FWidget) = 0);
+  end;
+
+begin
+  Result := 0;
+  FHiddenCheck := 0;
+  try
+    if Gone(Gtk4MouseDown) then
+      Gtk4MouseDown := nil;
+    if Gone(Gtk4Grab) then
+      Gtk4Grab := nil;
+    if Gone(Gtk4KeyTarget) then
+      Gtk4KeyTarget := nil;
+    if Gone(Gtk4Capture) then
+      Gtk4SetCapture(nil);
+  except
+    Gtk4HandleException;
+  end;
+end;
+
 procedure TGtk4Widget.Hidden;
 begin
+  if not (Self is TGtk4Window) then
+  begin
+    if FHiddenCheck = 0 then
+      FHiddenCheck := g_idle_add(@HiddenCheck, nil);
+    Exit;
+  end;
   if IsChildOf(Gtk4MouseDown, Self) then
     Gtk4MouseDown := nil;
   if IsChildOf(Gtk4Grab, Self) then
@@ -1256,6 +1393,11 @@ begin
     Gtk4ActiveWindow := nil;
   if Gtk4PointerWindow = Self then
     Gtk4PointerWindow := nil;
+  if FClampTimer <> 0 then
+  begin
+    g_source_remove(FClampTimer);
+    FClampTimer := 0;
+  end;
   LWindow := FWindow;
   FWindow := nil;
   if LWindow <> nil then
@@ -1326,12 +1468,42 @@ begin
   gtk_window_present(FWindow);
 end;
 
+function TGtk4Window.ClampRetry: Boolean;
+begin
+  Result := False;
+  if (FWindow <> nil) and (FBounds.Right - FBounds.Left = FClampGot.cx) and (FBounds.Bottom - FBounds.Top = FClampGot.cy) then
+  begin
+    if MonitorFits(FClampWanted.cx, FClampWanted.cy) then
+      gtk_window_set_default_size(FWindow, FClampWanted.cx, FClampWanted.cy)
+    else
+    begin
+      Dec(FClampTries);
+      Result := FClampTries > 0;
+    end;
+  end;
+  if not Result then
+    FClampTimer := 0;
+end;
+
 procedure TGtk4Window.Allocated(AWidth, AHeight: Integer);
 var
   LSizeType: Integer;
 begin
   if (AWidth = FBounds.Right - FBounds.Left) and (AHeight = FBounds.Bottom - FBounds.Top) then
     Exit;
+  if (FWindow <> nil) and not FClampDone and
+    ((AWidth < FBounds.Right - FBounds.Left) or (AHeight < FBounds.Bottom - FBounds.Top)) and
+    (gtk_window_is_maximized(FWindow) = 0) and (gtk_window_is_fullscreen(FWindow) = 0) and
+    not MonitorFits(FBounds.Right - FBounds.Left, FBounds.Bottom - FBounds.Top) then
+  begin
+    FClampDone := True;
+    FClampWanted.cx := FBounds.Right - FBounds.Left;
+    FClampWanted.cy := FBounds.Bottom - FBounds.Top;
+    FClampGot.cx := AWidth;
+    FClampGot.cy := AHeight;
+    FClampTries := 40;
+    FClampTimer := g_timeout_add(250, @WindowClampTimer, Self);
+  end;
   FBounds.Right := FBounds.Left + AWidth;
   FBounds.Bottom := FBounds.Top + AHeight;
   if (FWindow <> nil) and (gtk_window_is_maximized(FWindow) <> 0) then
@@ -1549,6 +1721,9 @@ begin
   if gtk_widget_get_visible(PGtkWidget(FPopover)) <> 0 then
     gtk_popover_present(FPopover);
 end;
+
+initialization
+  Gtk4CaptureScreen := @CaptureScreen;
 
 finalization
   FreeAndNil(FHandles);

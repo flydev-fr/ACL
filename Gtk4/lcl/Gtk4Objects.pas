@@ -72,6 +72,7 @@ type
   public
     Region: Pcairo_region_t;
     constructor Create;
+    constructor CreateOwned(ARegion: Pcairo_region_t);
     constructor CreateRect(const ARect: TRect);
     destructor Destroy; override;
     function Kind: Integer;
@@ -161,6 +162,8 @@ type
     procedure TextMetrics(out AMetrics: TTextMetric);
     procedure TextOut(X, Y: Integer; AStr: PChar; ACount: Integer; AOptions: Cardinal; ARect: PRect);
     function TextPartialWidths(AStr: PChar; ACount: Integer; AWidths: PInteger): Boolean;
+  public
+    Screen: Boolean;
     property Bitmap: TGtk4Bitmap read FBitmap;
     property BkColor: TColorRef read FBkColor write FBkColor;
     property BkMode: Integer read FBkMode write FBkMode;
@@ -192,6 +195,15 @@ procedure Gtk4RawImageDescription(out ADesc: TRawImageDescription; AWidth, AHeig
 function Gtk4BitmapFromRawImage(const ARawImage: TRawImage): TGtk4Bitmap;
 function Gtk4RawImageFromSurface(out ARawImage: TRawImage; ASurface: Pcairo_surface_t; ADepth: Integer; ARect: PRect): Boolean;
 function Gtk4RegionRect(const ARect: TRect): cairo_rectangle_int_t;
+function Gtk4EllipseRegion(const ARect: TRect): Pcairo_region_t;
+function Gtk4RoundRectRegion(const ARect: TRect; AEllipseWidth, AEllipseHeight: Integer): Pcairo_region_t;
+function Gtk4PolygonRegion(APoints: PPoint; ACount: Integer; AWinding: Boolean): Pcairo_region_t;
+
+type
+  TGtk4CaptureScreen = function(const ARect: TRect): Pcairo_surface_t;
+
+var
+  Gtk4CaptureScreen: TGtk4CaptureScreen;
 
 implementation
 
@@ -235,6 +247,113 @@ begin
   Result.y := Min(ARect.Top, ARect.Bottom);
   Result.width := Abs(ARect.Right - ARect.Left);
   Result.height := Abs(ARect.Bottom - ARect.Top);
+end;
+
+function ShapeBegin(const ARect: TRect; out ASurface: Pcairo_surface_t): Pcairo_t;
+begin
+  ASurface := cairo_image_surface_create(CAIRO_FORMAT_A1, ARect.Right - ARect.Left, ARect.Bottom - ARect.Top);
+  Result := cairo_create(ASurface);
+  cairo_set_antialias(Result, CAIRO_ANTIALIAS_NONE);
+  cairo_translate(Result, -ARect.Left, -ARect.Top);
+end;
+
+function ShapeEnd(const ARect: TRect; ASurface: Pcairo_surface_t; ACairo: Pcairo_t): Pcairo_region_t;
+begin
+  cairo_fill(ACairo);
+  cairo_destroy(ACairo);
+  cairo_surface_flush(ASurface);
+  Result := gdk_cairo_region_create_from_surface(ASurface);
+  cairo_surface_destroy(ASurface);
+  cairo_region_translate(Result, ARect.Left, ARect.Top);
+end;
+
+procedure ShapeArc(ACairo: Pcairo_t; ACenterX, ACenterY, ARadiusX, ARadiusY, AAngle1, AAngle2: Double);
+begin
+  cairo_save(ACairo);
+  cairo_translate(ACairo, ACenterX, ACenterY);
+  cairo_scale(ACairo, ARadiusX, ARadiusY);
+  cairo_arc(ACairo, 0, 0, 1, AAngle1, AAngle2);
+  cairo_restore(ACairo);
+end;
+
+function NormalRect(const ARect: TRect): TRect;
+begin
+  Result := Rect(Min(ARect.Left, ARect.Right), Min(ARect.Top, ARect.Bottom), Max(ARect.Left, ARect.Right),
+    Max(ARect.Top, ARect.Bottom));
+end;
+
+function Gtk4EllipseRegion(const ARect: TRect): Pcairo_region_t;
+var
+  LCairo: Pcairo_t;
+  LRect: TRect;
+  LSurface: Pcairo_surface_t;
+begin
+  LRect := NormalRect(ARect);
+  if (LRect.Right - LRect.Left < 1) or (LRect.Bottom - LRect.Top < 1) then
+    Exit(cairo_region_create);
+  LCairo := ShapeBegin(LRect, LSurface);
+  ShapeArc(LCairo, (LRect.Left + LRect.Right) / 2, (LRect.Top + LRect.Bottom) / 2, (LRect.Right - LRect.Left) / 2,
+    (LRect.Bottom - LRect.Top) / 2, 0, 2 * Pi);
+  Result := ShapeEnd(LRect, LSurface, LCairo);
+end;
+
+function Gtk4RoundRectRegion(const ARect: TRect; AEllipseWidth, AEllipseHeight: Integer): Pcairo_region_t;
+var
+  LCairo: Pcairo_t;
+  LRadiusX: Double;
+  LRadiusY: Double;
+  LRect: TRect;
+  LRegionRect: cairo_rectangle_int_t;
+  LSurface: Pcairo_surface_t;
+begin
+  LRect := NormalRect(ARect);
+  if (LRect.Right - LRect.Left < 1) or (LRect.Bottom - LRect.Top < 1) then
+    Exit(cairo_region_create);
+  LRadiusX := Min(Abs(AEllipseWidth), LRect.Right - LRect.Left) / 2;
+  LRadiusY := Min(Abs(AEllipseHeight), LRect.Bottom - LRect.Top) / 2;
+  if (LRadiusX < 1) or (LRadiusY < 1) then
+  begin
+    LRegionRect := Gtk4RegionRect(LRect);
+    Exit(cairo_region_create_rectangle(@LRegionRect));
+  end;
+  LCairo := ShapeBegin(LRect, LSurface);
+  ShapeArc(LCairo, LRect.Left + LRadiusX, LRect.Top + LRadiusY, LRadiusX, LRadiusY, Pi, 1.5 * Pi);
+  ShapeArc(LCairo, LRect.Right - LRadiusX, LRect.Top + LRadiusY, LRadiusX, LRadiusY, 1.5 * Pi, 2 * Pi);
+  ShapeArc(LCairo, LRect.Right - LRadiusX, LRect.Bottom - LRadiusY, LRadiusX, LRadiusY, 0, 0.5 * Pi);
+  ShapeArc(LCairo, LRect.Left + LRadiusX, LRect.Bottom - LRadiusY, LRadiusX, LRadiusY, 0.5 * Pi, Pi);
+  cairo_close_path(LCairo);
+  Result := ShapeEnd(LRect, LSurface, LCairo);
+end;
+
+function Gtk4PolygonRegion(APoints: PPoint; ACount: Integer; AWinding: Boolean): Pcairo_region_t;
+var
+  I: Integer;
+  LCairo: Pcairo_t;
+  LRect: TRect;
+  LSurface: Pcairo_surface_t;
+begin
+  if (APoints = nil) or (ACount < 3) then
+    Exit(cairo_region_create);
+  LRect := Rect(APoints[0].X, APoints[0].Y, APoints[0].X, APoints[0].Y);
+  for I := 1 to ACount - 1 do
+  begin
+    LRect.Left := Min(LRect.Left, APoints[I].X);
+    LRect.Top := Min(LRect.Top, APoints[I].Y);
+    LRect.Right := Max(LRect.Right, APoints[I].X);
+    LRect.Bottom := Max(LRect.Bottom, APoints[I].Y);
+  end;
+  if (LRect.Right - LRect.Left < 1) or (LRect.Bottom - LRect.Top < 1) then
+    Exit(cairo_region_create);
+  LCairo := ShapeBegin(LRect, LSurface);
+  if AWinding then
+    cairo_set_fill_rule(LCairo, CAIRO_FILL_RULE_WINDING)
+  else
+    cairo_set_fill_rule(LCairo, CAIRO_FILL_RULE_EVEN_ODD);
+  cairo_move_to(LCairo, APoints[0].X, APoints[0].Y);
+  for I := 1 to ACount - 1 do
+    cairo_line_to(LCairo, APoints[I].X, APoints[I].Y);
+  cairo_close_path(LCairo);
+  Result := ShapeEnd(LRect, LSurface, LCairo);
 end;
 
 function Gtk4FontOptions: Pcairo_font_options_t;
@@ -485,6 +604,12 @@ constructor TGtk4Region.Create;
 begin
   inherited Create;
   Region := cairo_region_create;
+end;
+
+constructor TGtk4Region.CreateOwned(ARegion: Pcairo_region_t);
+begin
+  inherited Create;
+  Region := ARegion;
 end;
 
 constructor TGtk4Region.CreateRect(const ARect: TRect);

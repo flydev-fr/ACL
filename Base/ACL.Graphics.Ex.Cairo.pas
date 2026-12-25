@@ -1435,6 +1435,15 @@ begin
 
         Dec(X, LOrigin.X);
         Dec(Y, LOrigin.Y);
+      {$IFDEF LCLGtk4}
+        if ACanvas.Font.Orientation <> 0 then
+        begin
+          cairo_translate(LCairo, X, Y);
+          cairo_rotate(LCairo, -ACanvas.Font.Orientation * Pi / 1800);
+          X := 0;
+          Y := 0;
+        end;
+      {$ENDIF}
 
         LFont := TCairoFonts.Select(LCairo, ACanvas.Font);
         if LGlyphs.Init(LCairo, AText, ALength, LFont) then
