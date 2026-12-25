@@ -51,9 +51,9 @@ type
     FPrompt: TACLPromptInput;
     FState: TACLThinkingState;
     FTimer: TACLTimer;
-    FToolGate: TACLChatToolCall;
+    FToolAlbum: TACLChatToolCall;
     FToolRead: TACLChatToolCall;
-    FToolTariffs: TACLChatToolCall;
+    FToolRatings: TACLChatToolCall;
     FTyping: TACLTypingIndicator;
     FWillFail: Boolean;
     FWordIndex: Integer;
@@ -93,54 +93,54 @@ implementation
 const
   // The prepared answer, with the marks the built-in markdown parser understands.
   Answer =
-    'Here is the state of **Parking Nord** this morning.'#13#10 +
+    'Here is what your library holds from **Belye Nochi**.'#13#10 +
     #13#10 +
-    'The occupancy is **87 %** (348 of 400 spaces) and the entry gate `B2` answered every ' +
-    'poll of the last hour.'#13#10 +
+    'The artist has **637 tracks** on 40 albums, about 49 hours of music, and the album `Sever 4` ' +
+    'is the largest with 26 tracks.'#13#10 +
     #13#10 +
-    '- **Subscribers**: 212 vehicles inside'#13#10 +
-    '- **Visitors**: 136 tickets open, *9 of them* older than 24 hours'#13#10 +
-    '- **Alerts**: none since 06:40'#13#10 +
+    '- **Ambient**: 334 tracks'#13#10 +
+    '- **Electronic**: 303 tracks'#13#10 +
+    '- **Ratings**: 109 tracks rated 5, *106 others* not rated yet'#13#10 +
     #13#10 +
-    '> The figures were computed at 08:00 from the presence table.'#13#10 +
+    '> The figures were counted in the sample library of the Library page.'#13#10 +
     #13#10 +
     '```sql'#13#10 +
-    'SELECT kind, COUNT(*) AS inside'#13#10 +
-    'FROM   presence'#13#10 +
-    'WHERE  parking_id = 12 AND left_at IS NULL'#13#10 +
-    'GROUP  BY kind;'#13#10 +
+    'SELECT genre, COUNT(*) AS tracks'#13#10 +
+    'FROM   tracks'#13#10 +
+    'WHERE  artist = ''Belye Nochi'''#13#10 +
+    'GROUP  BY genre;'#13#10 +
     '```'#13#10 +
     #13#10 +
-    'Tell me if you want the same view for another site, or read ' +
-    '[how occupancy is computed](https://example.com/occupancy).';
+    'Tell me if you want the same view for another artist, or read ' +
+    '[how ratings are stored](https://example.com/ratings).';
 
   // The answer of "Seven calls": French, with words in parentheses and in brackets,
   // some of them bold or links. A "(" must stay with the word that follows it.
   BatchAnswer =
-    'Les sept bornes de **Parking Nord** ont r'#$E9'pondu. La borne d''entr'#$E9'e B2 (lecteur de plaques, ' +
-    'barri'#$E8're, interphone) et la borne de sortie S1 (mon'#$E9'tique, imprimante de tickets, lecteur ' +
-    'sans contact) sont '#$E0' jour, ainsi que ES Erdre (mon'#$E9'tique, imprimante sortie) et la caisse ' +
-    'automatique du niveau -1 (**mon'#$E9'tique**, rendu de monnaie, [journal](https://example.com/journal)). ' +
-    'Deux capteurs [voir la liste (compl'#$E8'te)] restent '#$E0' v'#$E9'rifier (boucle de pr'#$E9'sence, ' +
-    'cellule de s'#$E9'curit'#$E9').';
+    'Les sept albums de **Belye Nochi** ont '#$E9't'#$E9' lus. L''album Sever 4 (le plus fourni, ' +
+    '26 titres) et l''album Tayga 3 (22 titres, pochette '#$E0' ' +
+    'retrouver) sont complets, ainsi que Rassvet 4 (21 titres) et le coffret ' +
+    'Volna 1 (**20 titres**, deux disques, [livret](https://example.com/livret)). ' +
+    'Deux albums [voir la liste (compl'#$E8'te)] restent '#$E0' noter (Zima 1, ' +
+    'Ogni 4).';
   BatchCalls = 7;
 
   Reasoning =
-    'The question is about one site, Parking Nord. I need its identifier first, so I read the ' +
-    'parking list. Then the occupancy comes from the presence table, and the tariff service ' +
-    'tells me which tickets are past their paid time.';
+    'The question is about one artist, Belye Nochi. I need its identifier first, so I read the ' +
+    'artist list. Then the counts come from the tracks table, and the ratings service ' +
+    'tells me which tracks were never rated.';
 
-  ReadInput = '{ "site": "Nord", "fields": ["id", "name", "capacity"] }';
+  ReadInput = '{ "fields": ["id", "name", "tracks"], "limit": 9 }';
   ReadOutput =
-    '[ { "id": 12, "name": "Parking Nord", "capacity": 400 },'#13#10 +
-    '  { "id": 13, "name": "Parking Nord - P+R", "capacity": 180 },'#13#10 +
-    '  { "id": 14, "name": "Parking Nord - Staff", "capacity": 60 },'#13#10 +
-    '  { "id": 15, "name": "Parking Nord - Bus", "capacity": 24 },'#13#10 +
-    '  { "id": 16, "name": "Parking Nord - Bikes", "capacity": 120 },'#13#10 +
-    '  { "id": 17, "name": "Parking Nord - Deliveries", "capacity": 12 },'#13#10 +
-    '  { "id": 18, "name": "Parking Nord - Annex A", "capacity": 90 },'#13#10 +
-    '  { "id": 19, "name": "Parking Nord - Annex B", "capacity": 75 },'#13#10 +
-    '  { "id": 20, "name": "Parking Nord - Overflow", "capacity": 210 } ]';
+    '[ { "id": 1, "name": "Belye Nochi", "tracks": 637 },'#13#10 +
+    '  { "id": 2, "name": "Nevsky Prospekt", "tracks": 622 },'#13#10 +
+    '  { "id": 3, "name": "Severny Veter", "tracks": 622 },'#13#10 +
+    '  { "id": 4, "name": "Taiga Radio", "tracks": 638 },'#13#10 +
+    '  { "id": 5, "name": "Baikal Sound", "tracks": 632 },'#13#10 +
+    '  { "id": 6, "name": "Volga Ensemble", "tracks": 633 },'#13#10 +
+    '  { "id": 7, "name": "Samovar Trio", "tracks": 630 },'#13#10 +
+    '  { "id": 8, "name": "Kometa 9", "tracks": 624 },'#13#10 +
+    '  { "id": 9, "name": "Ladoga", "tracks": 613 } ]';
 
 type
 
@@ -238,9 +238,9 @@ begin
   finally
     FChat.EndUpdate;
   end;
-  FToolGate := nil;
+  FToolAlbum := nil;
   FToolRead := nil;
-  FToolTariffs := nil;
+  FToolRatings := nil;
   FWordIndex := 0;
   SetStatus('Thinking...');
   // The thinking block of the message already says it.
@@ -339,10 +339,10 @@ begin
   FChat.Align := alClient;
   FChat.AlignWithMargins := True;
   FChat.EmptyTitle := 'How can I help?';
-  FChat.EmptyHint := 'Ask about a parking, a gate or a subscriber. The answers here are prepared: no agent is running.';
-  FChat.Suggestions.Add('How full is Parking Nord?');
-  FChat.Suggestions.Add('Which gates had an alert today?');
-  FChat.Suggestions.Add('List the tickets older than 24 hours');
+  FChat.EmptyHint := 'Ask about an artist, an album or a genre of the Library page. The answers here are prepared: no agent is running.';
+  FChat.Suggestions.Add('What do I have from Belye Nochi?');
+  FChat.Suggestions.Add('Which artists play jazz?');
+  FChat.Suggestions.Add('List the tracks nobody rated');
   FChat.OnSuggestionClick := HandlerSuggestion;
   FChat.OnRetry := HandlerRetry;
   FChat.OnLinkClick := HandlerLinkClick;
@@ -370,7 +370,7 @@ begin
     if AFailed then
     begin
       LError := FChat.AddMessage(crError,
-        'The agent stopped before the end: the tariff service did not answer (timeout after 30 s).');
+        'The agent stopped before the end: the ratings service did not answer (timeout after 30 s).');
       LError.CanRetry := True;
     end;
   finally
@@ -424,12 +424,12 @@ end;
 
 procedure TAssistantPage.HandlerAsk(Sender: TObject);
 begin
-  Ask('How full is Parking Nord this morning?');
+  Ask('What do I have from Belye Nochi?');
 end;
 
 procedure TAssistantPage.HandlerBatch(Sender: TObject);
 begin
-  Ask('Did every gate of Parking Nord answer today?', True);
+  Ask('Are the albums of Belye Nochi complete?', True);
 end;
 
 procedure TAssistantPage.HandlerClear(Sender: TObject);
@@ -463,12 +463,12 @@ end;
 procedure TAssistantPage.HandlerLong(Sender: TObject);
 const
   Questions: array[0..5] of string = (
-    'Which gates had an alert today?',
-    'And yesterday?',
-    'How many subscribers does Parking Sud have?',
-    'List the tickets older than 24 hours',
-    'Who opened gate A1 by hand this week?',
-    'Summarize the week for the site manager');
+    'Which artists play jazz?',
+    'And soul?',
+    'How many tracks does Ladoga have?',
+    'List the tracks nobody rated',
+    'Which albums have a single track?',
+    'Summarize the library for a friend');
 var
   LAnswer: TACLChatMessage;
   LCall: TACLChatToolCall;
@@ -482,14 +482,14 @@ begin
     begin
       FChat.AddMessage(crUser, Questions[I]);
       LAnswer := FChat.AddMessage(crAssistant, '', FPicker.Selected.Caption);
-      LAnswer.Thinking.Text := 'The event log has what is needed; one query per gate is enough.';
+      LAnswer.Thinking.Text := 'The tracks table has what is needed; one query per page is enough.';
       LAnswer.Thinking.Seconds := 4 + I;
-      LCall := LAnswer.ToolCalls.Add('read_events', Format('gate=A%d', [I + 1]));
-      LCall.Input := Format('{ "gate": "A%d", "since": "today" }', [I + 1]);
+      LCall := LAnswer.ToolCalls.Add('read_tracks', Format('page=%d', [I + 1]));
+      LCall.Input := Format('{ "page": %d, "size": 500 }', [I + 1]);
       LCall.Output := Format('%d rows', [120 + I * 37]);
       LCall.Duration := 420 + I * 150;
       LCall.State := ctsDone;
-      LCall := LAnswer.ToolCalls.Add('get_subscribers', 'site=Sud');
+      LCall := LAnswer.ToolCalls.Add('get_ratings', 'artist=Ladoga');
       LCall.Duration := 30000;
       if I = 2 then
       begin
@@ -499,21 +499,21 @@ begin
       else
         LCall.State := ctsDone;
       LAnswer.Text := Format(
-        'Answer **%d**. Gate `A%d` raised %d alerts, all of them closed by the operator on duty.'#13#10 +
+        'Answer **%d**. Page `%d` holds %d tracks that match, all of them with a rating.'#13#10 +
         #13#10 +
-        '- barrier left open: %d'#13#10 +
-        '- ticket reader offline: %d'#13#10 +
+        '- rated 5: %d'#13#10 +
+        '- rated 4: %d'#13#10 +
         #13#10 +
-        'Nothing is pending on this site.', [I + 1, I + 1, I + 2, I + 1, 1]);
+        'Nothing is missing on this page.', [I + 1, I + 1, I + 2, I + 1, 1]);
     end;
     // The last answer shows the other blocks: heading, numbered list, rule.
     LAnswer.Text :=
-      '# Week 51'#13#10 +
+      '# Library'#13#10 +
       #13#10 +
-      '## Gates'#13#10 +
+      '## Jazz'#13#10 +
       #13#10 +
-      '1. 14 alerts, all of them closed'#13#10 +
-      '2. One reader replaced at gate `A3`'#13#10 +
+      '1. 1255 tracks by four artists'#13#10 +
+      '2. Nevsky Prospekt and Baikal Sound lead with 318 tracks each'#13#10 +
       #13#10 +
       '---'#13#10 +
       #13#10 +
@@ -597,15 +597,15 @@ begin
           FChat.BeginUpdate;
           try
             FAnswer.Thinking.Active := False;
-            FAnswer.Todo.Add('Find the parking', tdsInProgress);
-            FAnswer.Todo.Add('Check the tariffs');
+            FAnswer.Todo.Add('Find the artist', tdsInProgress);
+            FAnswer.Todo.Add('Check the ratings');
             FAnswer.Todo.Add('Write the summary');
-            FToolRead := FChat.AddToolCall(FAnswer, 'read_parkings', 'site=Nord');
+            FToolRead := FChat.AddToolCall(FAnswer, 'read_artists', 'limit=9');
             FToolRead.Input := ReadInput;
           finally
             FChat.EndUpdate;
           end;
-          SetStatus('Reading the parkings...');
+          SetStatus('Reading the artists...');
           SetPhase(phReading);
         end;
       end;
@@ -618,7 +618,7 @@ begin
         FAnswer.Todo[1].State := tdsInProgress;
         if FBatch then
         begin
-          SetStatus('Asking the gates...');
+          SetStatus('Reading the albums...');
           SetPhase(phBatch);
         end
         else
@@ -629,24 +629,24 @@ begin
       end;
 
     phBatch:
-      // The same tool, once per gate: from the fourth call on the view shows one line for the run.
-      if (FToolGate = nil) or (LElapsed > 700) then
+      // The same tool, once per album: from the fourth call on the view shows one line for the run.
+      if (FToolAlbum = nil) or (LElapsed > 700) then
       begin
         FChat.BeginUpdate;
         try
-          if FToolGate <> nil then
-            FChat.SetToolCallState(FToolGate, ctsDone, Format('{ "gate": %d, "online": true }', [FBatchCount]));
-          FToolGate := nil;
+          if FToolAlbum <> nil then
+            FChat.SetToolCallState(FToolAlbum, ctsDone, Format('{ "album": %d, "complete": true }', [FBatchCount]));
+          FToolAlbum := nil;
           if FBatchCount < BatchCalls then
           begin
             Inc(FBatchCount);
-            FToolGate := FChat.AddToolCall(FAnswer, 'ping_gate', Format('gate=%d', [FBatchCount]));
-            FToolGate.Input := Format('{ "parking_id": 12, "gate": %d }', [FBatchCount]);
+            FToolAlbum := FChat.AddToolCall(FAnswer, 'read_album', Format('album=%d', [FBatchCount]));
+            FToolAlbum.Input := Format('{ "artist_id": 1, "album": %d }', [FBatchCount]);
           end;
         finally
           FChat.EndUpdate;
         end;
-        if FToolGate <> nil then
+        if FToolAlbum <> nil then
           SetPhase(phBatch)
         else
         begin
@@ -658,21 +658,21 @@ begin
     phWriting:
       begin
         // The second tool runs while the text arrives, as with a real agent.
-        if (FToolTariffs = nil) and (FWordIndex >= 12) then
+        if (FToolRatings = nil) and (FWordIndex >= 12) then
         begin
-          FToolTariffs := FChat.AddToolCall(FAnswer, 'get_tariffs', 'parking_id=12');
-          FToolTariffs.Input := '{ "parking_id": 12 }';
-          SetStatus('Checking the tariffs...');
+          FToolRatings := FChat.AddToolCall(FAnswer, 'get_ratings', 'artist_id=1');
+          FToolRatings.Input := '{ "artist_id": 1 }';
+          SetStatus('Checking the ratings...');
         end;
-        if (FToolTariffs <> nil) and (FToolTariffs.State = ctsRunning) and (FWordIndex >= 40) then
+        if (FToolRatings <> nil) and (FToolRatings.State = ctsRunning) and (FWordIndex >= 40) then
         begin
           if FWillFail then
           begin
-            FChat.SetToolCallState(FToolTariffs, ctsFailed, 'timeout after 30 s');
+            FChat.SetToolCallState(FToolRatings, ctsFailed, 'timeout after 30 s');
             Finish(True);
             Exit;
           end;
-          FChat.SetToolCallState(FToolTariffs, ctsDone, '{ "hourly": 2.40, "daily": 18.00 }');
+          FChat.SetToolCallState(FToolRatings, ctsDone, '{ "rated_5": 109, "unrated": 106 }');
           FAnswer.Todo[1].State := tdsDone;
           FAnswer.Todo[2].State := tdsInProgress;
           SetStatus('Writing...');
@@ -687,8 +687,8 @@ begin
         else
         begin
           // A short answer may end before the second tool does.
-          if (FToolTariffs <> nil) and (FToolTariffs.State = ctsRunning) then
-            FChat.SetToolCallState(FToolTariffs, ctsDone, '{ "hourly": 2.40, "daily": 18.00 }');
+          if (FToolRatings <> nil) and (FToolRatings.State = ctsRunning) then
+            FChat.SetToolCallState(FToolRatings, ctsDone, '{ "rated_5": 109, "unrated": 106 }');
           Finish(False);
         end;
       end;
