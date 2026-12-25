@@ -104,10 +104,10 @@ finally
   FChat.EndUpdate;
 end;
 FAnswer.Thinking.AppendText(AChunk);
-LCall := FChat.AddToolCall(FAnswer, 'read_parkings', 'site=Nord');   // running
+LCall := FChat.AddToolCall(FAnswer, 'read_artists', 'limit=9');   // running
 LCall.Input := '{ "site": "Nord" }';
 FChat.SetToolCallState(LCall, ctsDone, AResult);                     // or ctsFailed
-FAnswer.Todo.Add('Find the parking', tdsInProgress);
+FAnswer.Todo.Add('Find the artist', tdsInProgress);
 FAnswer.Todo[0].State := tdsDone;
 FChat.AppendText(FAnswer, AChunk);       // streaming: only this message is laid out again
 FAnswer.Busy := False;                   // the tool calls fold to "2 tool calls, 1 failed"
