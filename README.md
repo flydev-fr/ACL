@@ -105,4 +105,5 @@ Limits on Windows, besides those above:
 + GTK draws with its Cairo renderer; on the test machine GTK 4.22.4 refused OpenGL and Vulkan for every program, its own demos included.
 + `GDK_SCALE` is ignored by GTK on Windows, so only scale 1 was tried (monitor at 125 %).
 + Stubbed: messages between running copies (`ACL.SimpleIPC`), shortcuts, running a program elevated, shutdown, drive change notification (the drive list is read once).
++ `ACL.Web.Http` does not compile: its cURL code is Unix-only.
 + The title bar stays light in dark mode. The shell tree has no icons.
