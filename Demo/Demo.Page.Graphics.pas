@@ -150,14 +150,14 @@ var
 begin
   // Right column: the cropped preview and the magnifier.
   LSide := TACLPanel.Create(Self);
-  LSide.Left := 2000; // keeps the panel to the right of the splitter
+  LSide.Left := 20000; // keeps the panel to the right of the splitter
   LSide.Width := Scale(190);
   LSide.Parent := Host;
   LSide.Align := alRight;
   LSide.Borders := [];
 
   LSplitter := TACLSplitter.Create(Self);
-  LSplitter.Left := 1000;
+  LSplitter.Left := 10000;
   LSplitter.Parent := Host;
   LSplitter.Align := alRight;
   LSplitter.Control := LSide;
@@ -223,7 +223,7 @@ begin
   FAnimate.OnClick := HandlerAnimate;
 
   FRenderer := TACLButton.Create(Self);
-  FRenderer.Left := 1000;
+  FRenderer.Left := 10000;
   FRenderer.Width := Scale(130);
   FRenderer.Parent := LBar;
   FRenderer.Align := alLeft;
@@ -232,7 +232,7 @@ begin
   FRenderer.OnClick := HandlerRenderer;
 
   FActivity := TACLActivityIndicator.Create(Self);
-  FActivity.Left := 2000;
+  FActivity.Left := 20000;
   FActivity.Width := Scale(90);
   FActivity.Parent := LBar;
   FActivity.Align := alLeft;

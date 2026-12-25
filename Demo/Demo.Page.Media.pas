@@ -122,7 +122,7 @@ function TMediaPage.AddButton(AParent: TWinControl;
   const ACaption: string; AOnClick: TNotifyEvent): TACLButton;
 begin
   Result := TACLButton.Create(Self);
-  Result.Left := AParent.ControlCount * 1000; // keeps the creation order for alLeft
+  Result.Left := AParent.ControlCount * 10000; // keeps the creation order for alLeft
   Result.Width := Scale(90);
   Result.Parent := AParent;
   Result.Align := alLeft;

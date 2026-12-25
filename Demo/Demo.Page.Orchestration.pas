@@ -369,7 +369,7 @@ function TOrchestrationPage.NewButton(ABar: TACLPanel; const ACaption: string;
   AOnClick: TNotifyEvent; AWidth: Integer): TACLButton;
 begin
   Result := TACLButton.Create(Self);
-  Result.Left := ABar.ControlCount * 1000; // keeps the creation order for alLeft
+  Result.Left := ABar.ControlCount * 10000; // keeps the creation order for alLeft
   Result.Width := Scale(AWidth);
   Result.Parent := ABar;
   Result.Align := alLeft;
@@ -382,7 +382,7 @@ function TOrchestrationPage.NewCheckBox(ABar: TACLPanel; const ACaption: string;
   AOnClick: TNotifyEvent; AWidth: Integer): TACLCheckBox;
 begin
   Result := TACLCheckBox.Create(Self);
-  Result.Left := ABar.ControlCount * 1000;
+  Result.Left := ABar.ControlCount * 10000;
   Result.Width := Scale(AWidth);
   Result.Parent := ABar;
   Result.Align := alLeft;

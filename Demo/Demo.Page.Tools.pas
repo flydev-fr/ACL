@@ -297,7 +297,7 @@ begin
   LButton.Parent := LBar;
   LButton.Align := alLeft;
   LButton := NewButton('Delete the files', HandlerWatchClean);
-  LButton.Left := 1000;
+  LButton.Left := 10000;
   LButton.Parent := LBar;
   LButton.Align := alLeft;
 
@@ -332,7 +332,7 @@ begin
   FUndo.Parent := LBar;
   FUndo.Align := alLeft;
   FRedo := NewButton('Redo', HandlerRedo);
-  FRedo.Left := 1000;
+  FRedo.Left := 10000;
   FRedo.Parent := LBar;
   FRedo.Align := alLeft;
   Changed;

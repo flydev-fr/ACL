@@ -68,7 +68,7 @@ function TRoutingPage.AddButton(AParent: TWinControl; const ACaption: string;
   AOnClick: TNotifyEvent; AWidth: Integer): TACLButton;
 begin
   Result := TACLButton.Create(Self);
-  Result.Left := AParent.ControlCount * 1000; // keeps the creation order for alLeft
+  Result.Left := AParent.ControlCount * 10000; // keeps the creation order for alLeft
   Result.Width := Scale(AWidth);
   Result.Parent := AParent;
   Result.Align := alLeft;
@@ -104,7 +104,7 @@ begin
   AddButton(LBar, 'Delete selected', HandlerDelete, 120);
 
   FEditable := TACLCheckBox.Create(Self);
-  FEditable.Left := 3000;
+  FEditable.Left := 30000;
   FEditable.Width := Scale(90);
   FEditable.Parent := LBar;
   FEditable.Align := alLeft;

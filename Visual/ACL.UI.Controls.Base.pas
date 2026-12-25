@@ -2990,7 +2990,18 @@ end;
 
 procedure TCustomScalableControl.DoAutoAdjustLayout(
   const AMode: TLayoutAdjustmentPolicy; const X, Y: Double);
+{$IFDEF LCLGtk4}
+var
+  LLeft: Integer;
+  LTop: Integer;
+{$ENDIF}
 begin
+{$IFDEF LCLGtk4}
+  LLeft := EnsureRange(Left, Trunc(Low(SmallInt) / Max(X, 1)), Trunc(High(SmallInt) / Max(X, 1)));
+  LTop := EnsureRange(Top, Trunc(Low(SmallInt) / Max(Y, 1)), Trunc(High(SmallInt) / Max(Y, 1)));
+  if (LLeft <> Left) or (LTop <> Top) then
+    SetBoundsKeepBase(LLeft, LTop, Width, Height);
+{$ENDIF}
   inherited;
   if AMode = lapAutoAdjustForDPI then
     ChangeScale(Round(X * FCurrentPPI), FCurrentPPI, True);
