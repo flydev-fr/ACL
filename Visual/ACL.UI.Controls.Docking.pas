@@ -1,4 +1,4 @@
-﻿////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////
 //
 //  Project:   Artem's Controls Library aka ACL
 //             v7.0
@@ -6,7 +6,7 @@
 //  Purpose:   Docking Layout Manager
 //
 //  Author:    Artem Izmaylov
-//             © 2006-2026
+//             � 2006-2026
 //             www.aimp.ru
 //
 //  FPC:       OK
@@ -1020,9 +1020,6 @@ begin
       ADockGroup.DisableAlign;
       try
         AActiveIndex := ATargetDockGroup.ActiveControlIndex;
-        // The new group gets its parent first: a child that needs its window
-        // while it moves (it holds the focus, for instance) raised
-        // "Control has no parent window" in a group that had none yet.
         ADockGroup.Parent := ATargetDockGroup;
         while ATargetDockGroup.ControlCount > 1 do
         begin
@@ -1091,7 +1088,7 @@ end;
 
 function TACLDockZoneClient.AllowDock(ASource: TACLDockControl): Boolean;
 begin
-  // Оно и для док-сайтов будет работать, но выглядит уродливо
+  // ??? ? ??? ???-?????? ????? ????????, ?? ???????? ????????
   Result := ASource is TACLDockPanel;
 end;
 
@@ -1353,9 +1350,9 @@ begin
       AFloatForm.Position := poDesigned;
       AFloatForm.BoundsRect := AFloatFormBounds;
       AFloatForm.ScaleForCurrentDPI;
-      AFloatForm.HandleNeeded; // для 96-dpi
+      AFloatForm.HandleNeeded; // ??? 96-dpi
 
-      // Чтобы невилировать отступы контента при выключении HasBorders
+      // ????? ???????????? ??????? ???????? ??? ?????????? HasBorders
       AIndents := NullRect;
     {$IFDEF ACL_DOCKING_NATIVE_FLOATFORMS}
       FExecutor.AdjustClientRect(AIndents);
@@ -1731,8 +1728,8 @@ begin
         FDockEngine := TACLDockEngine.Create(Self);
 
     TDragState.Resize:
-      // Используем экранные координаты (Mouse.CursorPos) вместо локальных,
-      // т.к. ресайзимый контрол может перемещаться в ходе операции
+      // ?????????? ???????? ?????????? (Mouse.CursorPos) ?????? ?????????,
+      // ?.?. ?????????? ??????? ????? ???????????? ? ???? ????????
       if Safe.Cast(Parent, TACLFloatDockForm, LFloat) then
         LFloat.ResizeSelf(FSizingBorder, FDragCapture, Mouse.CursorPos)
       else
@@ -2640,7 +2637,7 @@ begin
       begin
         SetChildOrder(FTabCapture.Control, LIndexTarget);
         Realign;
-        // актуализируем после реордеринга
+        // ????????????? ????? ???????????
         ActiveControlIndex := IndexOfControl(FTabCapture.Control);
       end;
     end;
