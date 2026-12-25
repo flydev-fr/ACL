@@ -86,15 +86,15 @@ const
     'year = %d, duration = %d, rating = %d WHERE id = %d;';
 
   Artists: array[0..15] of string = (
-    'Amber Lanes', 'Blue Harbour', 'Cedar & Stone', 'Delta Nine', 'Echo Garden',
-    'Fable Motel', 'Glass Animals Club', 'Hollow Pines', 'Ivory Coastline',
-    'Juniper Sky', 'Kite Season', 'Lantern Parade', 'Marble Arcade',
-    'Northern Rooms', 'Opal Transit', 'Paper Satellites');
+    'Belye Nochi', 'Nevsky Prospekt', 'Severny Veter', 'Taiga Radio', 'Baikal Sound',
+    'Volga Ensemble', 'Samovar Trio', 'Kometa 9', 'Ladoga',
+    'Onega Quartet', 'Sputnik Club', 'Arbat Lane', 'Polyarny Den',
+    'Krasnaya Ptitsa', 'Snegir', 'Tikhy Don Band');
   Genres: array[0..7] of string = (
     'Ambient', 'Electronic', 'Folk', 'Indie Rock', 'Jazz', 'Pop', 'Post-Rock', 'Soul');
   AlbumWords: array[0..9] of string = (
-    'Atlas', 'Bloom', 'Currents', 'Daylight', 'Embers',
-    'Fathoms', 'Gravity', 'Horizons', 'Islands', 'Journals');
+    'Tayga', 'Vesna', 'Sever', 'Rassvet', 'Volna',
+    'Zima', 'Step', 'Okean', 'Dorogi', 'Ogni');
   TitleFirst: array[0..11] of string = (
     'Silver', 'Quiet', 'Midnight', 'Paper', 'Golden', 'Hidden',
     'Electric', 'Slow', 'Distant', 'Broken', 'Summer', 'Winter');

@@ -126,7 +126,7 @@ end;
 
 procedure TEditorsPage.BuildTrack(AParent: TWinControl);
 const
-  Artists: array[0..3] of string = ('Amber Lanes', 'Blue Harbour', 'Echo Garden', 'Juniper Sky');
+  Artists: array[0..3] of string = ('Belye Nochi', 'Nevsky Prospekt', 'Baikal Sound', 'Ladoga');
   Genres: array[0..4] of string = ('Ambient', 'Electronic', 'Folk', 'Jazz', 'Pop');
   Languages: array[0..3] of string = ('English', 'French', 'German', 'Instrumental');
   Tags: array[0..3] of string = ('Live', 'Remastered', 'Favourite', 'Explicit');
