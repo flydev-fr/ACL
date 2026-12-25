@@ -243,7 +243,14 @@ type
 implementation
 
 uses
+{$IFDEF FPC}
+  WSLCLClasses,
+  ACL.Graphics.Ex.Cairo,
+  {$I ACL.UI.Core.Impl.inc},
+  ACL.UI.Forms.Base;
+{$ELSE}
   ACL.Graphics.Ex.Gdip;
+{$ENDIF}
 
 type
 
@@ -258,6 +265,9 @@ type
   protected
     procedure CreateParams(var Params: TCreateParams); override;
     procedure Paint; override;
+  {$IFDEF FPC}
+    class procedure WSRegisterClass; override;
+  {$ENDIF}
   public
     constructor CreateEx(APalette: TACLFlowPalette);
     procedure MoveTo(const AScreenPos: TPoint; AWidth, AHeight: Integer);
@@ -299,18 +309,35 @@ procedure TFlowPaletteGhost.CreateParams(var Params: TCreateParams);
 begin
   inherited;
   Params.Style := WS_POPUP;
+{$IFDEF FPC}
+  Params.ExStyle := WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE or WS_EX_TOPMOST;
+{$ELSE}
   Params.ExStyle := WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE or WS_EX_TRANSPARENT or WS_EX_LAYERED or WS_EX_TOPMOST;
   Params.WndParent := Application.Handle;
+{$ENDIF}
 end;
 
 procedure TFlowPaletteGhost.MoveTo(const AScreenPos: TPoint; AWidth, AHeight: Integer);
 begin
   HandleNeeded;
+{$IFDEF FPC}
+  SetBounds(AScreenPos.X, AScreenPos.Y, AWidth, AHeight);
+  Visible := True;
+  Invalidate;
+{$ELSE}
   SetLayeredWindowAttributes(Handle, 0, 225, LWA_ALPHA);
   SetWindowPos(Handle, HWND_TOPMOST, AScreenPos.X, AScreenPos.Y, AWidth, AHeight,
     SWP_NOACTIVATE or SWP_SHOWWINDOW);
   Windows.InvalidateRect(Handle, nil, False);
+{$ENDIF}
 end;
+
+{$IFDEF FPC}
+class procedure TFlowPaletteGhost.WSRegisterClass;
+begin
+  RegisterWSComponent(TFlowPaletteGhost, TACLWSPopupControl);
+end;
+{$ENDIF}
 
 procedure TFlowPaletteGhost.Paint;
 begin
@@ -847,7 +874,11 @@ var
   I: Integer;
 begin
   if FRender = nil then
+  {$IFDEF FPC}
+    FRender := TACLCairoRender.Create;
+  {$ELSE}
     FRender := TACLGdiplusRender.Create;
+  {$ENDIF}
   FRender.BeginPaint(Canvas.Handle, ClientRect, Canvas.ClipRect);
   try
     FRender.SetGeometrySmoothing(TACLBoolean.True);
@@ -903,7 +934,11 @@ var
 begin
   if FDragKind = nil then
     Exit;
+{$IFDEF FPC}
+  LRender := TACLCairoRender.Create;
+{$ELSE}
   LRender := TACLGdiplusRender.Create;
+{$ENDIF}
   try
     LRender.BeginPaint(ACanvas.Handle, R, R);
     try
@@ -1049,7 +1084,11 @@ begin
   begin
     // Over the canvas the outline of the card is the ghost: it shows where the card will land.
     if FGhost.HandleAllocated then
+    {$IFDEF FPC}
+      FGhost.Visible := False;
+    {$ELSE}
       ShowWindow(FGhost.Handle, SW_HIDE);
+    {$ENDIF}
     Cursor := crDrag;
   end
   else
@@ -1074,7 +1113,11 @@ begin
   FDragging := False;
   FDragOverDiagram := False;
   if (FGhost <> nil) and FGhost.HandleAllocated then
+  {$IFDEF FPC}
+    FGhost.Visible := False;
+  {$ELSE}
     ShowWindow(FGhost.Handle, SW_HIDE);
+  {$ENDIF}
   Cursor := crDefault;
   try
     // The new card is selected on the canvas: the keyboard follows it there (Delete, Ctrl+Z).

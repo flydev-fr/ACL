@@ -516,7 +516,9 @@ implementation
 
 uses
 {$IFDEF FPC}
+  System.Diagnostics,
   ACL.Graphics.Ex.Cairo,
+  ACL.Utils.Clipboard,
 {$ELSE}
   {Winapi.}D2D1,
   ACL.Graphics.Ex.D2D,
@@ -530,6 +532,20 @@ type
 
 const
   ClipboardSignature = '<!--acl-flow-->';
+
+{$IFDEF FPC}
+function QueryPerformanceFrequency(out AFrequency: Int64): Boolean;
+begin
+  AFrequency := TStopwatch.Frequency;
+  Result := AFrequency > 0;
+end;
+
+function QueryPerformanceCounter(out ACount: Int64): Boolean;
+begin
+  ACount := TStopwatch.GetTimeStamp;
+  Result := True;
+end;
+{$ENDIF}
 
 function WithAlpha(AColor: TAlphaColor; AAlpha: Byte): TAlphaColor;
 begin
@@ -2021,12 +2037,16 @@ begin
   // The editor is a real control: it takes the scale of the card it sits on,
   // so that its font and its buttons follow the zoom.
   LPPI := EnsureRange(Round(FCurrentPPI * FZoom), 48, 480);
-  if LPPI <> TWinControlAccess(FEditor).FCurrentPPI then
+  if LPPI <> acGetCurrentDpi(FEditor) then
   begin
     // The font of the editor is the font of its parent: it has to be let go before it can change.
     LFontHeight := TWinControlAccess(FEditor).Font.Height;
     TWinControlAccess(FEditor).ParentFont := False;
+  {$IFDEF FPC}
+    FEditor.AutoAdjustLayout(lapAutoAdjustForDPI, acGetCurrentDpi(FEditor), LPPI, 0, 0);
+  {$ELSE}
     FEditor.ScaleForPPI(LPPI);
+  {$ENDIF}
     TWinControlAccess(FEditor).Font.Height := MulDiv(LFontHeight, LPPI, FCurrentPPI);
   end;
   PositionEditor;
@@ -2095,7 +2115,7 @@ begin
   LRect := WorldRectToClient(RectFOf(LWorld));
   LHeight := LRect.Height;
   // The least sizes follow the zoom as the editor does.
-  LPPI := TWinControlAccess(FEditor).FCurrentPPI;
+  LPPI := acGetCurrentDpi(FEditor);
   if FEditor is TACLMemo then
     LHeight := Max(LHeight, dpiApply(96, LPPI))
   else
@@ -2153,7 +2173,11 @@ begin
     LNode := FEditNode;
     LField := FEditField;
     LHadFocus := FEditor.HandleAllocated and
+    {$IFDEF FPC}
+      acIsChildOrSelf(FEditor, FindControl(GetFocus));
+    {$ELSE}
       ((GetFocus = FEditor.Handle) or IsChild(FEditor.Handle, GetFocus));
+    {$ENDIF}
     FEditKind := ekNone;
     FEditNode := nil;
     FEditField := nil;
@@ -3979,7 +4003,7 @@ begin
           if ANode.Elapsed > 0 then
           begin
             if LText <> '' then
-              LText := FormatElapsed(ANode.Elapsed) + '  ' + #$B7 + '  ' + LText
+              LText := FormatElapsed(ANode.Elapsed) + '  ' + #$00B7 + '  ' + LText
             else
               LText := FormatElapsed(ANode.Elapsed);
           end;

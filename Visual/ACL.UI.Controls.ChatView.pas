@@ -671,8 +671,8 @@ const
   BracketEscaped = '[[s][/s]';
   BracketEscapedInStrike = '[[/s][s]';
   // The sources are ASCII: a middle dot and a multiplication sign.
-  DurationSeparator = ' '#$B7' ';
-  RunCountPrefix = #$D7' ';
+  DurationSeparator = ' '#$00B7' ';
+  RunCountPrefix = #$00D7' ';
 
 type
   TChatLayoutAccess = class(TACLTextLayout);
