@@ -150,6 +150,9 @@ type
 
 function Gtk4LCLWidgetGetType: GType;
 function Gtk4HandleFromWidget(AWidget: PGtkWidget): TGtk4Widget;
+{$IFDEF MSWINDOWS}
+function Gtk4IconHandle(AIcon: TIcon; ASmall: Boolean): PtrUInt;
+{$ENDIF}
 function Gtk4IsHandle(AHandle: PtrUInt): Boolean;
 function Gtk4HandleCount: Integer;
 function Gtk4HandleAt(AIndex: Integer): TGtk4Widget;
@@ -2003,6 +2006,14 @@ begin
     AIcon.Current := LCurrent;
     AIcon.OnChange := LChange;
   end;
+end;
+
+function Gtk4IconHandle(AIcon: TIcon; ASmall: Boolean): PtrUInt;
+begin
+  if (AIcon = nil) or AIcon.Empty then
+    Result := 0
+  else
+    Result := WindowIconHandle(AIcon, Gtk4WinIconSize(not ASmall));
 end;
 
 procedure TGtk4Window.ApplyWinAlpha;

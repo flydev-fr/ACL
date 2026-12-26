@@ -357,6 +357,7 @@ begin
   FTray := TACLTrayIcon.Create(Self);
   FTray.ID := 'ACLDemo';
   FTray.Hint := 'ACL Demo';
+  FTray.Enabled := True;
 {$IFNDEF FPC}
   FTray.Icon.Handle := LoadIcon(0, IDI_INFORMATION);
 {$ENDIF}

@@ -11,6 +11,7 @@ uses
 {$IFDEF MSWINDOWS}
 type
   TGtk4WinHitTest = function(AData: Pointer; AX, AY: LongInt): LongInt;
+  TGtk4WinTrayEvent = procedure(AData: Pointer; AMessage: LongInt);
 
 procedure Gtk4WinApplyDark(AWindow: PtrUInt);
 function Gtk4WinCreateIcon(AWidth, AHeight: LongInt; APixels: Pointer): PtrUInt;
@@ -34,6 +35,10 @@ procedure Gtk4WinResizeBy(AWindow: PtrUInt; AWidth, AHeight: LongInt);
 function Gtk4WinPrimaryScale: Integer;
 procedure Gtk4WinSetTopMost(AWindow: PtrUInt; AValue: Boolean);
 function Gtk4WinSurfaceHandle(ASurface: PGdkSurface): PtrUInt;
+procedure Gtk4WinTrayBalloon(ATray: Pointer; const ATitle, AText: UnicodeString; AKind: LongInt);
+function Gtk4WinTrayCreate(AEvent: TGtk4WinTrayEvent; AData: Pointer): Pointer;
+procedure Gtk4WinTrayFree(ATray: Pointer);
+procedure Gtk4WinTraySet(ATray: Pointer; AIcon: PtrUInt; const AHint: UnicodeString);
 function Gtk4WinWorkAreaProc: Pointer;
 function Gtk4WinZoomed(AWindow: PtrUInt): Boolean;
 
@@ -469,6 +474,179 @@ end;
 function Gtk4WinWorkAreaProc: Pointer;
 begin
   Result := @MonitorWorkArea;
+end;
+
+const
+  TrayClass = 'LclGtk4Tray';
+  TrayMessage = WM_USER + 1024;
+  NIM_ADD = 0;
+  NIM_MODIFY = 1;
+  NIM_DELETE = 2;
+  NIF_MESSAGE = 1;
+  NIF_ICON = 2;
+  NIF_TIP = 4;
+  NIF_INFO = $10;
+
+type
+  {$PACKRECORDS C}
+  TTrayIconData = record
+    cbSize: DWORD;
+    Wnd: HWND;
+    uID: UINT;
+    uFlags: UINT;
+    uCallbackMessage: UINT;
+    hIcon: HICON;
+    szTip: array[0..127] of WideChar;
+    dwState: DWORD;
+    dwStateMask: DWORD;
+    szInfo: array[0..255] of WideChar;
+    uVersion: UINT;
+    szInfoTitle: array[0..63] of WideChar;
+    dwInfoFlags: DWORD;
+    guidItem: TGUID;
+    hBalloonIcon: HICON;
+  end;
+  {$PACKRECORDS DEFAULT}
+
+  PTray = ^TTray;
+  TTray = record
+    Wnd: HWND;
+    Event: TGtk4WinTrayEvent;
+    Data: Pointer;
+    Icon: HICON;
+    Hint: UnicodeString;
+    Added: Boolean;
+  end;
+
+var
+  FTrayClassDone: Boolean;
+  FTrayRestart: UINT;
+
+function Shell_NotifyIconW(AMessage: DWORD; AData: Pointer): BOOL; stdcall; external 'shell32.dll' name 'Shell_NotifyIconW';
+
+procedure TrayFill(ATray: PTray; out AData: TTrayIconData);
+var
+  LLength: Integer;
+begin
+  FillChar(AData, SizeOf(AData), 0);
+  AData.cbSize := SizeOf(AData);
+  AData.Wnd := ATray^.Wnd;
+  AData.uID := 1;
+  AData.uFlags := NIF_ICON or NIF_MESSAGE or NIF_TIP;
+  AData.uCallbackMessage := TrayMessage;
+  AData.hIcon := ATray^.Icon;
+  if AData.hIcon = 0 then
+    AData.hIcon := LoadIconW(0, PWideChar(IDI_APPLICATION));
+  LLength := Length(ATray^.Hint);
+  if LLength > 127 then
+    LLength := 127;
+  if LLength > 0 then
+    Move(ATray^.Hint[1], AData.szTip[0], LLength * SizeOf(WideChar));
+end;
+
+procedure TrayApply(ATray: PTray);
+var
+  LData: TTrayIconData;
+begin
+  TrayFill(ATray, LData);
+  if ATray^.Added then
+    Shell_NotifyIconW(NIM_MODIFY, @LData)
+  else
+    ATray^.Added := Shell_NotifyIconW(NIM_ADD, @LData);
+end;
+
+function TrayProc(AWindow: HWND; AMsg: UINT; AWParam: WPARAM; ALParam: LPARAM): LRESULT; stdcall;
+var
+  LTray: PTray;
+begin
+  LTray := PTray(GetWindowLongPtrW(AWindow, GWLP_USERDATA));
+  if LTray <> nil then
+  begin
+    if (AMsg = TrayMessage) and Assigned(LTray^.Event) then
+      LTray^.Event(LTray^.Data, LongInt(ALParam and $FFFF))
+    else if (FTrayRestart <> 0) and (AMsg = FTrayRestart) then
+    begin
+      LTray^.Added := False;
+      TrayApply(LTray);
+    end;
+  end;
+  Result := DefWindowProcW(AWindow, AMsg, AWParam, ALParam);
+end;
+
+function Gtk4WinTrayCreate(AEvent: TGtk4WinTrayEvent; AData: Pointer): Pointer;
+var
+  LClass: TWndClassW;
+  LTray: PTray;
+begin
+  if not FTrayClassDone then
+  begin
+    FTrayClassDone := True;
+    FTrayRestart := RegisterWindowMessageW('TaskbarCreated');
+    FillChar(LClass, SizeOf(LClass), 0);
+    LClass.lpfnWndProc := @TrayProc;
+    LClass.hInstance := HInstance;
+    LClass.lpszClassName := TrayClass;
+    Windows.RegisterClassW(LClass);
+  end;
+  New(LTray);
+  LTray^.Event := AEvent;
+  LTray^.Data := AData;
+  LTray^.Icon := 0;
+  LTray^.Hint := '';
+  LTray^.Added := False;
+  LTray^.Wnd := CreateWindowExW(0, TrayClass, nil, WS_POPUP, 0, 0, 0, 0, 0, 0, HInstance, nil);
+  SetWindowLongPtrW(LTray^.Wnd, GWLP_USERDATA, PtrInt(LTray));
+  Result := LTray;
+end;
+
+procedure Gtk4WinTrayFree(ATray: Pointer);
+var
+  LData: TTrayIconData;
+  LTray: PTray;
+begin
+  LTray := PTray(ATray);
+  if LTray = nil then
+    Exit;
+  if LTray^.Added then
+  begin
+    TrayFill(LTray, LData);
+    Shell_NotifyIconW(NIM_DELETE, @LData);
+  end;
+  SetWindowLongPtrW(LTray^.Wnd, GWLP_USERDATA, 0);
+  DestroyWindow(LTray^.Wnd);
+  Dispose(LTray);
+end;
+
+procedure Gtk4WinTraySet(ATray: Pointer; AIcon: PtrUInt; const AHint: UnicodeString);
+begin
+  if ATray = nil then
+    Exit;
+  PTray(ATray)^.Icon := HICON(AIcon);
+  PTray(ATray)^.Hint := AHint;
+  TrayApply(PTray(ATray));
+end;
+
+procedure Gtk4WinTrayBalloon(ATray: Pointer; const ATitle, AText: UnicodeString; AKind: LongInt);
+var
+  LData: TTrayIconData;
+  LLength: Integer;
+begin
+  if ATray = nil then
+    Exit;
+  TrayFill(PTray(ATray), LData);
+  LData.uFlags := LData.uFlags or NIF_INFO;
+  LLength := Length(AText);
+  if LLength > 255 then
+    LLength := 255;
+  if LLength > 0 then
+    Move(AText[1], LData.szInfo[0], LLength * SizeOf(WideChar));
+  LLength := Length(ATitle);
+  if LLength > 63 then
+    LLength := 63;
+  if LLength > 0 then
+    Move(ATitle[1], LData.szInfoTitle[0], LLength * SizeOf(WideChar));
+  LData.dwInfoFlags := DWORD(AKind);
+  Shell_NotifyIconW(NIM_MODIFY, @LData);
 end;
 {$ENDIF}
 
