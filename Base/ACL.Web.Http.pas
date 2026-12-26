@@ -252,7 +252,7 @@ type
 
 implementation
 
-{$IFDEF MSWINDOWS}
+{$IFDEF ACL_OS_WINDOWS}
   {$I ACL.Web.Http.WinInet.inc}
 {$ELSE}
   {$I ACL.Web.Http.CURL.inc}

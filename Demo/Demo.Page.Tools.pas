@@ -1,5 +1,9 @@
 unit Demo.Page.Tools;
 
+{$IF NOT DEFINED(FPC) OR DEFINED(MSWINDOWS)}
+  {$DEFINE DEMO_WEB}
+{$IFEND}
+
 interface
 
 uses
@@ -31,7 +35,7 @@ uses
   ACL.Utils.Common,
   ACL.Utils.FileSystem.Watcher,
   ACL.Web,
-{$IFNDEF FPC}
+{$IFDEF DEMO_WEB}
   ACL.Web.Http,
 {$ENDIF}
   ACL.UI.Controls.Base,
@@ -218,7 +222,7 @@ begin
 
   BuildBytes(AddSection('Bytes'));
   BuildCalculator(AddSection('Calculator'));
-{$IFNDEF FPC}
+{$IFDEF DEMO_WEB}
   BuildWeb(AddSection('Web'));
 {$ENDIF}
   BuildFiles(AddSection('Files'));
@@ -511,13 +515,13 @@ begin
 end;
 
 procedure TToolsPage.HandlerFetch(Sender: TObject);
-{$IFNDEF FPC}
+{$IFDEF DEMO_WEB}
 var
   LAccept: THttpAcceptProc;
   LComplete: TProc<TACLWebErrorInfo>;
 {$ENDIF}
 begin
-{$IFNDEF FPC}
+{$IFDEF DEMO_WEB}
   if FHttpTask <> 0 then
     Exit; // one request at a time
   FHttpHex.Data := nil;

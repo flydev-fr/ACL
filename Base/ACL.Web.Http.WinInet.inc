@@ -1,8 +1,13 @@
 ﻿{%MainUnit ACL.Web.Http.pas}
 
 uses
+{$IFDEF FPC}
+  Windows,
+  WinInet;
+{$ELSE}
   Winapi.Windows,
   Winapi.WinInet;
+{$ENDIF}
 
 const
   sErrorWriteToServer = 'Cannot post data to the server.';
@@ -56,7 +61,7 @@ type
   begin
     AReserved := 0;
     ABufferLength := SizeOf(Result);
-    if not HttpQueryInfo(AService, ID or HTTP_QUERY_FLAG_NUMBER, @Result, ABufferLength, AReserved) then
+    if not HttpQueryInfoW(AService, ID or HTTP_QUERY_FLAG_NUMBER, @Result, ABufferLength, AReserved) then
       Result := 0;
   end;
 
@@ -79,14 +84,14 @@ type
       Result := EmptyStr;
   end;
 
-  procedure SetOption(Handle: HINTERNET; Option: Cardinal; const Value: string); overload;
+  procedure SetOption(Handle: HINTERNET; Option: Cardinal; const Value: UnicodeString); overload;
   begin
     InternetSetOptionW(Handle, Option, PWideChar(Value), Length(Value));
   end;
 
   procedure SetOption(Handle: HINTERNET; Option, Value: Cardinal); overload;
   begin
-    InternetSetOption(Handle, Option, @Value, SizeOf(Value));
+    InternetSetOptionW(Handle, Option, @Value, SizeOf(Value));
   end;
 
   { THttpCancelationMonitor }
@@ -96,7 +101,7 @@ type
   begin
     if Assigned(ACheckCanceled) and (AHandle <> nil) then
     begin
-      THttpCancelationMonitor(Result) := THttpCancelationMonitor.Create;
+      THttpCancelationMonitor(Result) := THttpCancelationMonitor.Create(False);
       THttpCancelationMonitor(Result).FHandle := AHandle;
       THttpCancelationMonitor(Result).FCheckCanceled := ACheckCanceled;
     end
@@ -122,7 +127,7 @@ type
 
   constructor THttpConnectionImpl.Create(const URL: TACLWebURL);
   var
-    LProxyServer: string;
+    LProxyServer: UnicodeString;
   begin
     FURL := URL;
     case TACLWebSettings.ActualConnectionMode of
@@ -143,7 +148,7 @@ type
     SetOption(FSession, INTERNET_OPTION_DATA_RECEIVE_TIMEOUT, TACLWebSettings.ConnectionTimeOut);
     SetOption(FSession, INTERNET_OPTION_CONNECT_TIMEOUT, TACLWebSettings.ConnectionTimeOut);
 
-    FHandle := InternetConnectW(FSession, PWideChar(URL.Host), URL.Port, nil, nil, INTERNET_SERVICE_HTTP, 0, 0);
+    FHandle := InternetConnectW(FSession, PWideChar(UnicodeString(URL.Host)), URL.Port, nil, nil, INTERNET_SERVICE_HTTP, 0, 0);
     if FHandle = nil then
       raise EHttpWinInetError.Create('InternetConnectW failed');
 
@@ -182,7 +187,7 @@ type
       LData: PByte;
       LDataUsed: Integer;
       LDataWritten: Cardinal;
-      LHeaders: string;
+      LHeaders: UnicodeString;
     begin
       Result := False;
       LHeaders := THttpHeaders.Build(AHeaders);
@@ -195,7 +200,7 @@ type
         LBuffer.dwHeadersTotal := Length(LHeaders);
         LBuffer.dwBufferTotal := APostData.Size;
 
-        if HttpSendRequestEx(ARequest, @LBuffer, nil, HSR_INITIATE, 0) then
+        if HttpSendRequestExW(ARequest, @LBuffer, nil, HSR_INITIATE, 0) then
         begin
           LContentPosition := 0;
           LContentSize := APostData.Size;
@@ -221,11 +226,11 @@ type
           finally
             FreeMem(LData);
           end;
-          Result := HttpEndRequest(ARequest, nil, 0, 0);
+          Result := HttpEndRequestW(ARequest, nil, 0, 0);
         end;
       end
       else
-        Result := HttpSendRequest(ARequest, PWideChar(LHeaders), Length(LHeaders), nil, 0);
+        Result := HttpSendRequestW(ARequest, PWideChar(LHeaders), Length(LHeaders), nil, 0);
     end;
 
     procedure ReceiveData(ARequest: HINTERNET; const AResponse: THttpResponse);
@@ -262,18 +267,19 @@ type
     end;
 
   var
-    LCookieURL: string;
+    LCookieURL: UnicodeString;
     LFlags: Cardinal;
+    I: Integer;
     LLength: Cardinal;
     LMonitor: TObject;
     LRequest: HINTERNET;
   begin
     LCookieURL := 'http' + IfThenW(URL.Secured, 's') + '://' + URL.Host;
-    for var I := AHeaders.Count - 1 downto 0 do
+    for I := AHeaders.Count - 1 downto 0 do
     begin
       if AHeaders.Names[I] = THttpHeaders.IdentCookie then
       begin
-        InternetSetCookie(PChar(LCookieURL), nil, PChar(AHeaders.ValueFromIndex[I]));
+        InternetSetCookieW(PWideChar(LCookieURL), nil, PWideChar(UnicodeString(AHeaders.ValueFromIndex[I])));
         AHeaders.Delete(I);
       end;
     end;
@@ -283,7 +289,7 @@ type
     if URL.Secured then
       LFlags := LFlags or INTERNET_FLAG_SECURE or INTERNET_FLAG_KEEP_CONNECTION;
 
-    LRequest := HTTPOpenRequestW(FHandle, PWideChar(AMethod), PWideChar(FUrl.Path), nil, nil, nil, LFlags, 0);
+    LRequest := HTTPOpenRequestW(FHandle, PWideChar(UnicodeString(AMethod)), PWideChar(UnicodeString(FUrl.Path)), nil, nil, nil, LFlags, 0);
     try
       if LRequest = nil then
         raise EHttpWinInetError.Create('HttpOpenRequest failed');
@@ -345,7 +351,15 @@ type
       begin
         LErrorText := SysErrorMessage(LError);
         if LErrorText = '' then
+        {$IFDEF FPC}
+        begin
+          LBufferLength := FormatMessageW(FORMAT_MESSAGE_FROM_HMODULE or FORMAT_MESSAGE_IGNORE_INSERTS,
+            Pointer(GetModuleHandle('wininet.dll')), LError, 0, @LBuffer[0], Length(LBuffer), nil);
+          LErrorText := Trim(acMakeString(PWideChar(@LBuffer[0]), LBufferLength));
+        end;
+        {$ELSE}
           LErrorText := SysErrorMessage(LError, GetModuleHandle('wininet.dll'));
+        {$ENDIF}
         if LErrorText = '' then
           LErrorText := DefaultText;
         Create(LErrorText, LError);
