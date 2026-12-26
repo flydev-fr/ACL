@@ -1247,22 +1247,34 @@ end;
 procedure TGtk4Widget.PaintTiles(AWidth, AHeight, AScale: Integer; ADamage: Pcairo_region_t);
 const
   TileHeight = 128;
+  TileWidth = 256;
 var
   I: Integer;
   J: Integer;
   LBase: Pcairo_surface_t;
   LBox: cairo_rectangle_int_t;
   LCairo: Pcairo_t;
+  LCols: Integer;
   LCount: Integer;
   LNew: Pcairo_surface_t;
   LNodes: array of PGskRenderNode;
   LRect: cairo_rectangle_int_t;
   LSnapshot: PGtkSnapshot;
+  LStride: Integer;
+  LTile: cairo_rectangle_int_t;
   LTileRect: graphene_rect_t;
-  LTop: Integer;
-  LHeight: Integer;
+
+  procedure TileBounds(AIndex: Integer);
+  begin
+    LTile.x := (AIndex mod LCols) * TileWidth;
+    LTile.y := (AIndex div LCols) * TileHeight;
+    LTile.width := Min(TileWidth, AWidth - LTile.x);
+    LTile.height := Min(TileHeight, AHeight - LTile.y);
+  end;
+
 begin
-  LCount := (AHeight + TileHeight - 1) div TileHeight;
+  LCols := (AWidth + TileWidth - 1) div TileWidth;
+  LCount := LCols * ((AHeight + TileHeight - 1) div TileHeight);
   if (ADamage = nil) or (Length(FTiles) <> LCount) then
   begin
     DropTiles;
@@ -1277,15 +1289,15 @@ begin
       cairo_destroy(LCairo);
     end;
     cairo_surface_flush(LBase);
+    LStride := cairo_image_surface_get_stride(LBase);
     for I := 0 to LCount - 1 do
     begin
-      LTop := I * TileHeight;
-      LHeight := Min(TileHeight, AHeight - LTop);
+      TileBounds(I);
       FTiles[I].Base := cairo_surface_reference(LBase);
       FTiles[I].Node := nil;
       FTiles[I].Surface := cairo_image_surface_create_for_data(
-        cairo_image_surface_get_data(LBase) + PtrInt(cairo_image_surface_get_stride(LBase)) * LTop * AScale,
-        CAIRO_FORMAT_ARGB32, AWidth * AScale, LHeight * AScale, cairo_image_surface_get_stride(LBase));
+        cairo_image_surface_get_data(LBase) + PtrInt(LStride) * LTile.y * AScale + PtrInt(LTile.x) * AScale * 4,
+        CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale, LStride);
       cairo_surface_set_device_scale(FTiles[I].Surface, AScale, AScale);
     end;
     cairo_surface_destroy(LBase);
@@ -1307,11 +1319,10 @@ begin
     cairo_surface_flush(LBase);
     for I := 0 to LCount - 1 do
     begin
-      LTop := I * TileHeight;
-      LHeight := Min(TileHeight, AHeight - LTop);
-      if (LBox.y >= LTop + LHeight) or (LBox.y + LBox.height <= LTop) then
+      TileBounds(I);
+      if cairo_region_contains_rectangle(ADamage, @LTile) = CAIRO_REGION_OVERLAP_OUT then
         Continue;
-      LNew := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, AWidth * AScale, LHeight * AScale);
+      LNew := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale);
       cairo_surface_set_device_scale(LNew, AScale, AScale);
       LCairo := cairo_create(LNew);
       cairo_set_operator(LCairo, CAIRO_OPERATOR_SOURCE);
@@ -1320,10 +1331,10 @@ begin
       for J := 0 to cairo_region_num_rectangles(ADamage) - 1 do
       begin
         cairo_region_get_rectangle(ADamage, J, @LRect);
-        cairo_rectangle(LCairo, LRect.x, LRect.y - LTop, LRect.width, LRect.height);
+        cairo_rectangle(LCairo, LRect.x - LTile.x, LRect.y - LTile.y, LRect.width, LRect.height);
       end;
       cairo_clip(LCairo);
-      cairo_set_source_surface(LCairo, LBase, 0, -LTop);
+      cairo_set_source_surface(LCairo, LBase, -LTile.x, -LTile.y);
       cairo_paint(LCairo);
       cairo_destroy(LCairo);
       if FTiles[I].Node <> nil then
@@ -1343,15 +1354,15 @@ begin
     if FTiles[I].Node = nil then
     begin
       Gtk4Count(gcTiles);
-      LTop := I * TileHeight;
-      LTileRect.origin.x := 0;
-      LTileRect.origin.y := LTop;
-      LTileRect.size.width := AWidth;
-      LTileRect.size.height := Min(TileHeight, AHeight - LTop);
+      TileBounds(I);
+      LTileRect.origin.x := LTile.x;
+      LTileRect.origin.y := LTile.y;
+      LTileRect.size.width := LTile.width;
+      LTileRect.size.height := LTile.height;
       LSnapshot := gtk_snapshot_new;
       LCairo := gtk_snapshot_append_cairo(LSnapshot, @LTileRect);
       cairo_set_operator(LCairo, CAIRO_OPERATOR_SOURCE);
-      cairo_set_source_surface(LCairo, FTiles[I].Surface, 0, LTop);
+      cairo_set_source_surface(LCairo, FTiles[I].Surface, LTile.x, LTile.y);
       cairo_paint(LCairo);
       cairo_destroy(LCairo);
       FTiles[I].Node := gtk_snapshot_free_to_node(LSnapshot);
@@ -1515,7 +1526,7 @@ begin
     end
     else
     begin
-      if cairo_region_num_rectangles(FDamage) > 6 then
+      if cairo_region_num_rectangles(FDamage) > 16 then
       begin
         cairo_region_get_extents(FDamage, @LExtents);
         cairo_region_union_rectangle(FDamage, @LExtents);
