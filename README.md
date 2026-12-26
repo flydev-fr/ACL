@@ -21,9 +21,9 @@ The library may also work with other versions of Delphi/FPC.
 
 ---
 
-# This fork, branch `gtk4`
+# This fork, branches `gtk4` and `gtk4-win`
 
-This branch is an experiment: ACL running on GTK 4 with Free Pascal. Lazarus has no GTK 4 widget set, so the branch brings its own, written from scratch and limited to what self-drawn controls need. It is not part of the upstream library.
+This branch is an experiment: ACL running on GTK 4 with Free Pascal. Lazarus has no GTK 4 widget set, so the branch brings its own, written from scratch and limited to what self-drawn controls need. LCL message boxes use GTK's alert dialog. It is not part of the upstream library.
 
 It sits on top of branch `integration`, which adds to the upstream library:
 
@@ -41,8 +41,9 @@ Builds and a short video of the demo: https://github.com/flydev-fr/ACL/releases/
 | Delphi 13 | Windows 32/64-bit | builds, demo checked |
 | FPC 3.3.1, Lazarus trunk | Linux x86_64, Gtk2 | builds, demo checked on three pages |
 | FPC 3.3.1 | Linux x86_64, GTK 4 (X11) | experimental, demo checked on all pages under WSLg |
+| FPC 3.3.1, cross-compiled | Windows x86_64, GTK 4 (MSYS2) | experimental, demo checked on all pages on Windows 11 |
 
-FPC 3.2.x cannot compile ACL. GTK 3 is supported upstream and was not tried here. ACL with FPC on Windows works on GTK 4 only, on branch `gtk4-win` (see the end of this page).
+FPC 3.2.x cannot compile ACL. GTK 3 is supported upstream and was not tried here. ACL with FPC on Windows works on GTK 4 only. Branch `gtk4-win` holds everything described here; branch `gtk4` is the same without the Windows target and the window frame modes.
 
 ## What is in `Gtk4/`
 
@@ -69,11 +70,39 @@ Output goes to `~/lcl-gtk4-build` and `~/acl-gtk4-build`. Run the programs with 
 
 The Gtk2 and Delphi builds are unchanged: `lazbuild --ws=gtk2 ACLPackage.lpk` then `Demo/ACLDemo.lpi`, and `Demo/build.ps1`.
 
+## Drawing and speed
+
+Each LCL control with a handle is one GTK widget that paints itself with Cairo and Pango. What it hands to GTK depends on the renderer:
+
++ Under GTK's Cairo renderer, a full repaint is recorded and replayed by GTK. When only a rectangle is invalidated, the control is kept as a grid of 256x128 tiles and only the damaged rectangles are painted again, with a paint clip in the device context.
++ Under OpenGL or Vulkan, a control is always painted into an image and given to GTK as textures, tile by tile. A recording must not reach a GPU renderer: GTK replays it later, when bitmaps the program drew from are gone, and the program crashes.
++ A tile of one colour keeps no pixels and becomes a colour node; a transparent tile is skipped. Nested panels cost almost nothing this way.
++ A widget that is unmapped (a hidden page) frees its images under a GPU renderer.
+
+Which renderer is used:
+
++ Linux: Cairo, unless `GSK_RENDERER` is set. Under WSLg OpenGL is software (llvmpipe) and 10 to 25 times dearer than Cairo. The widget set does not detect a real GPU: set `GSK_RENDERER=gl` or `vulkan` to try one.
++ Windows: Vulkan when the windows have the system frame, Cairo with the two other frame modes. `GSK_RENDERER=cairo` (or `gl`), or `Gtk4WinGpuRenderer := False` before `Application.Initialize`, changes that. The widget set also sets `GDK_WIN32_FORCE_DCOMP=1`, without which the MSYS2 build of GTK 4.22.4 refuses OpenGL and Vulkan. A remote desktop session keeps Cairo.
+
+`LCLGTK4_STATS=1` prints counters and times on the error output every second, and totals at the end.
+
+Figures for the demo on Windows 11, Radeon RX 9060 XT, window maximised on 3440x1440 at 125 %, same scripted input for each renderer (time GTK spends on one frame, then processor seconds for the whole step):
+
+| Step | Cairo | OpenGL | Vulkan |
+|---|---|---|---|
+| Pointer over the rows of the list, 9 s | 6.5 ms, 1.6 s | 3.6 ms, 1.5 s | 2.0 ms, 0.5 s |
+| Wheel through the 10 000 rows, 10 s | 15.6 ms, 4.7 s | 10.4 ms, 4.9 s | 10.4 ms, 1.8 s |
+| Run on the Orchestration page, 6.5 s | 8.0 ms, 1.6 s | 3.4 ms, 1.1 s | 3.1 ms, 0.6 s |
+| Graphics page, 6 s | 6.7 ms, 1.9 s | 3.7 ms, 1.8 s | 2.9 ms, 0.7 s |
+| Memory of the process at the end | 183 MB | 461 MB | 291 MB |
+| First frame after start | 1.4 s | 1.6 s | 1.5 s |
+
+The Graphics page shows 48 to 50 frames a second with all three: its timer sets the pace. In a 1393x947 window the three are closer (pointer over rows: 2.4, 1.4 and 0.9 ms a frame). Vulkan was then run for ten minutes over the eight pages, maximising and restoring each round, without a fault; memory stayed between 300 and 330 MB.
+
 ## Known limits of the GTK 4 target
 
 + Tested under WSLg only, with input injected by a script. Not tried on a Linux desktop with a real mouse and keyboard.
 + Window positions are real on X11 only; on Wayland a window cannot read or set its position.
-+ Every invalidation repaints the whole control.
 + The magnifier can only read the application's own windows, not the screen.
 + No pointer grab: a popup closes when the application loses focus, not on a click in another application.
 + Not implemented: tray icon, drag and drop with other applications, shell icons, stay-on-top, native menus.
@@ -102,7 +131,9 @@ How it is done:
 
 Limits on Windows, besides those above:
 
-+ GTK draws with its Cairo renderer. The MSYS2 build of GTK 4.22.4 only uses OpenGL or Vulkan when `GDK_WIN32_FORCE_DCOMP=1` is set; with it, this widget set does not work yet (the program ends under OpenGL, the picture breaks after scrolling under Vulkan).
++ Under OpenGL or Vulkan, GTK on Windows draws black where a window should be transparent. So the widget set keeps Cairo for the frame modes with a shadow, and ACL draws menus and other popups without their soft shadow under a GPU renderer.
++ The MSYS2 build of GTK 4.22.4 leaves Direct Composition off on this machine unless `GDK_WIN32_FORCE_DCOMP` is set; why is not known. The widget set forces it, which GTK does not do by itself.
++ A click shorter than about a tenth of a second on a menu item closes the menu without running the item (seen with scripted clicks, with every renderer).
 + `GDK_SCALE` is ignored by GTK on Windows, so only scale 1 was tried (monitor at 125 %).
 + Stubbed: messages between running copies (`ACL.SimpleIPC`), shortcuts, running a program elevated, shutdown, drive change notification (the drive list is read once).
 + `ACL.Web.Http` does not compile: its cURL code is Unix-only.
@@ -120,8 +151,10 @@ uses Gtk4Frame;
 or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom`, which wins over the program.
 
 + `gfmHeaderBar`: a `GtkHeaderBar` with the buttons of GTK. The form keeps the client size the LCL asked for; the bar is added above it. For any LCL program.
-+ `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. GTK still draws the shadow and resizes the window from its edges.
++ `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. GTK still draws the shadow and resizes the window from the shadow around it, as GNOME applications do; the top edge of the caption also resizes.
 + The radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
 + libadwaita is loaded when it is installed (`adw_init`, colour scheme from ACL's dark mode) and skipped when it is not. `LCLGTK4_ADWAITA=0` skips it.
+
+On Windows choose the mode before `Application.Initialize` (or with the variable): the renderer is chosen there, and the two modes with a shadow need Cairo.
 
 The default stays the system frame: the custom mode relies on ACL's styled form, which upstream marks as experimental, and under WSLg on X11 GTK reports no compositing, so the frame is square and has no shadow there.
