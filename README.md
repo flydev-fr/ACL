@@ -86,7 +86,7 @@ Which renderer is used:
 + Linux: Cairo, unless `GSK_RENDERER` is set. Under WSLg OpenGL is software (llvmpipe) and 10 to 25 times dearer than Cairo. The widget set does not detect a real GPU: set `GSK_RENDERER=gl` or `vulkan` to try one.
 + Windows: Vulkan with the system frame and with the custom caption, Cairo with the header bar (and with `custom-gtk`, see the window frame below). `GSK_RENDERER=cairo` (or `gl`), or `Gtk4WinGpuRenderer := False` before `Application.Initialize`, changes that. The widget set also sets `GDK_WIN32_FORCE_DCOMP=1`, without which the MSYS2 build of GTK 4.22.4 refuses OpenGL and Vulkan. A remote desktop session keeps Cairo.
 
-`LCLGTK4_STATS=1` prints counters and times on the error output every second, and totals at the end.
+`LCLGTK4_STATS=1` prints counters and times on the error output every second, and totals at the end. A Windows program without a console (the demo) writes them only when its error output is a file or a pipe.
 
 Figures for the demo on Windows 11, Radeon RX 9060 XT, window maximised on 3440x1440 at 125 %, same scripted input for each renderer (time GTK spends on one frame, then processor seconds for the whole step):
 
@@ -108,7 +108,8 @@ The Graphics page shows 48 to 50 frames a second with all three: its timer sets 
 + The magnifier can only read the application's own windows, not the screen.
 + No pointer grab: a popup closes when the application loses focus, not on a click in another application.
 + Drag and drop with other programs: `TACLDropTarget` takes files and text (`GtkDropTargetAsync`), and ACL's drop source gives files and text (`gdk_drag_begin`). On Linux both go through `text/uri-list` and UTF-8 text. On Windows GTK hands over the formats of Windows as they are, so dropped files are read from `CF_HDROP` and text from `CF_UNICODETEXT`, and dragged files are offered as a shell item list (`Shell IDList Array`), which is what Explorer takes.
-+ The folder tree shows the icons of the system: `SHGetFileInfo` on Windows, the icon theme (`GFileInfo` icon, `GtkIconTheme`) on Linux.
++ The folder tree shows the icons of the system: `SHGetFileInfo` on Windows, the icon theme (`GFileInfo` icon, `GtkIconTheme`) on Linux. They are asked once, when a folder is listed, and only for the folders directly under a top node such as the home folder; every other folder takes the plain folder icon without a call. Painting, scrolling and hovering ask nothing.
++ A form the LCL disables (every other form while a modal one is shown, or while the folder tree lists a folder) stays sensitive for GTK; the widget set drops its mouse and keyboard events itself. GTK forgets the pointer of an insensitive window, and a cursor set meanwhile, such as the wait cursor of the folder tree, stayed until the pointer moved.
 + Tray icon: on Windows, through `Shell_NotifyIcon` with the popup menu and the balloon hint of `TACLTrayIcon`. On Linux it is not implemented (GTK 4 has no status icon; it would need StatusNotifierItem over D-Bus).
 + Not implemented: stay-on-top, native menus.
 + System colours are a fixed light palette.
@@ -126,7 +127,7 @@ bash Gtk4/acl-build-win64.sh        # the ACL units and acltest.exe
 bash Gtk4/acl-build-win64.sh demo   # ACLDemo.exe
 ```
 
-Output goes to `~/lcl-gtk4-win64-build` and `~/acl-gtk4-win64-build`. To run a program, put the MSYS2 `ucrt64\bin` folder on `PATH`; the demo also needs `sqlite3.dll` beside it.
+Output goes to `~/lcl-gtk4-win64-build` and `~/acl-gtk4-win64-build`. To run a program, put the MSYS2 `ucrt64\bin` folder on `PATH`; the demo also needs `sqlite3.dll` beside it. The demo is a GUI program (`{$APPTYPE GUI}` in `Demo/ACLDemo.dpr`) and opens no console; `lcltest.exe` and `acltest.exe` stay console programs, they print what they check.
 
 A folder that runs without MSYS2:
 
@@ -173,7 +174,7 @@ or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom|custom-g
 + `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. On Linux GTK draws the shadow and resizes the window from the shadow around it, as GNOME applications do; the top edge of the caption also resizes.
 + On Windows `gfmCustom` uses no GTK decoration at all: the window is opaque and undecorated, Windows 11 rounds its corners and draws its shadow and thin border (`DWMWA_WINDOW_CORNER_PREFERENCE`; on Windows 10 the window stays square), and the window resizes from the inner 4 pixels of every edge, the corners over the caption buttons included. The border is the one Windows draws by default. `Gtk4FrameBorderColor` (or `LCLGTK4_FRAME_BORDER=system|window|RRGGBB`) changes it: a colour for every window, or `Gtk4FrameBorderWindow` to let each window ask for its own, which for an ACL form is the skin (`ColorBorder1` when active, `ColorBorder2` when not). Maximised, the window fills the work area with square corners and no border. Floating dock panels and popups are rounded the same way. This works with Vulkan. `Gtk4FrameGtkShadow := True` (or `custom-gtk`) brings back GTK's own shadow and 12 px corners, with Cairo.
 + The caption is moved by GTK, not by Windows: dragging it to a screen edge does not snap the window and there is no snap layout over the maximise button. Windows only snaps windows that carry its resize frame style, and GDK takes that style away from an undecorated window and sizes it wrongly when it is put back.
-+ The icon of the form, or else of the application (`Icon` properties, or a `MAINICON` resource, which the LCL loads into `Application.Icon`), is shown in the caption, the taskbar and Alt+Tab, also when it is assigned while the program runs. The repository has no icon; without one GTK shows its own.
++ The icon of the form, or else of the application (`Icon` properties, or a `MAINICON` resource, which the LCL loads into `Application.Icon`), is shown in the caption, the taskbar and Alt+Tab, also when it is assigned while the program runs. The demo has one (`Demo/ACLDemo.ico`, linked as `MAINICON`); without an icon GTK shows its own.
 + For the GTK-drawn frames, the radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
 + libadwaita is loaded when it is installed (`adw_init`, colour scheme from ACL's dark mode) and skipped when it is not. `LCLGTK4_ADWAITA=0` skips it.
 
