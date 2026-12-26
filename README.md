@@ -29,6 +29,7 @@ It sits on top of branch `integration`, which adds to the upstream library:
 
 + a chat view, a prompt input and a model picker (`ACL.UI.Controls.ChatView`, `ACL.UI.Controls.ChatControls`);
 + a flow diagram with a node palette, for agent orchestration (`ACL.UI.Controls.FlowDiagram`, `ACL.UI.Controls.FlowPalette`);
++ a shader view: an animated fragment shader behind other controls (`ACL.UI.Controls.ShaderView`, see below);
 + a demo application that uses every registered component (`Demo/`);
 + usage notes for people and coding agents (`USAGE.md`, `.claude/skills/`).
 
@@ -84,7 +85,7 @@ Each LCL control with a handle is one GTK widget that paints itself with Cairo a
 Which renderer is used:
 
 + Linux: Cairo, unless `GSK_RENDERER` is set. Under WSLg OpenGL is software (llvmpipe) and 10 to 25 times dearer than Cairo. The widget set does not detect a real GPU: set `GSK_RENDERER=gl` or `vulkan` to try one.
-+ Windows: Vulkan with the system frame and with the custom caption, Cairo with the header bar (and with `custom-gtk`, see the window frame below). `GSK_RENDERER=cairo` (or `gl`), or `Gtk4WinGpuRenderer := False` before `Application.Initialize`, changes that. The widget set also sets `GDK_WIN32_FORCE_DCOMP=1`, without which the MSYS2 build of GTK 4.22.4 refuses OpenGL and Vulkan. A remote desktop session keeps Cairo.
++ Windows: Vulkan with the system frame and with the custom caption, Cairo with the header bar and with the GTK look of the custom caption (`Gtk4FrameLook := gflGtk`, see the window frame below). `GSK_RENDERER=cairo` (or `gl`), or `Gtk4WinGpuRenderer := False` before `Application.Initialize`, changes that. The widget set also sets `GDK_WIN32_FORCE_DCOMP=1`, without which the MSYS2 build of GTK 4.22.4 refuses OpenGL and Vulkan. A remote desktop session keeps Cairo.
 
 `LCLGTK4_STATS=1` prints counters and times on the error output every second, and totals at the end. A Windows program without a console (the demo) writes them only when its error output is a file or a pipe.
 
@@ -141,7 +142,9 @@ The script builds the demo with `-O2` and without debug information (`ACLGTK4_LE
 + `share/glib-2.0/schemas/gschemas.compiled` and the index of the `hicolor` icon theme;
 + `licenses/`: the licence folders of the MSYS2 packages the files come from, and `PACKAGES.txt` with package, version and licence.
 
-It then zips the folder. MSYS2 is read at `/mnt/c/dev/msys64/ucrt64` (`MSYS2_UCRT64`). The Adwaita icon theme, the gdk-pixbuf loader modules and libadwaita are left out: the demo draws its own controls and never loads them. `ACLGTK4_PACKAGE_ADWAITA=1` adds libadwaita and what it needs.
++ `Shaders/luma/`: the two shaders of the Luma project that the Welcome page offers (see the shader view below), their licence in `licenses/luma-shaders/`. The demo's own shaders are strings in the program.
+
+It then zips the folder: 128 files, 52.5 MB, 20.5 MB zipped. MSYS2 is read at `/mnt/c/dev/msys64/ucrt64` (`MSYS2_UCRT64`). The Adwaita icon theme, the gdk-pixbuf loader modules and libadwaita are left out: the demo draws its own controls and never loads them. `ACLGTK4_PACKAGE_ADWAITA=1` adds libadwaita and what it needs: 16 more DLLs (libadwaita, AppStream, libcurl, OpenSSL and their dependencies), 68.8 MB, 27.1 MB zipped. The window looks the same with and without it (see the window frame below). libepoxy, which the shader view calls, is among the DLLs GTK needs anyway.
 
 How it is done:
 
@@ -159,6 +162,47 @@ Limits on Windows, besides those above:
 + `ACL.Web.Http` uses WinInet, as under Delphi: nothing to ship, and the proxy and certificates of Windows apply.
 + GDK resizes a shown window only when it presents it, so a size the program sets later (the demo's Scale menu) is also applied to the window handle at once.
 
+## Shader view
+
+`TACLShaderView` (`Visual/ACL.UI.Controls.ShaderView.pas`) fills its rectangle with an animated GLSL fragment shader; other ACL controls are put on it as on a panel.
+
+```pascal
+View := TACLShaderView.Create(Self);
+View.Parent := Self;
+View.Align := alClient;
+View.Fragment := 'uniform vec2 uResolution; uniform float uTime; uniform float uEnergy;' +
+  'void main() { vec2 uv = gl_FragCoord.xy / uResolution;' +
+  ' fragColor = vec4(uv, 0.5 + 0.5 * sin(uTime * (1.0 + uEnergy)), 1.0); }';
+View.Uniforms['uEnergy'] := 0.5;
+View.UniformColors['uAccent'] := TAlphaColor($FF5B6CFA);
+```
+
++ `Fragment` is the body of the shader, or `LoadFromFile`. The control puts the `#version` line (`150 core`, or `300 es` with the precision when GTK gives an OpenGL ES context) and `Prelude` before it; `Prelude` is `out vec4 fragColor;` unless the application sets another one, which is how shaders written for another host run unchanged. A source that starts with `#version` is taken as it is.
++ Given by the control when the source declares them: `uResolution` (or `u_resolution`) in pixels, `uTime` (or `u_time`) in seconds, `uColor1` and `uColor2` (the `Color1` and `Color2` properties, also the colours of the fallback gradient), and `in vec2 v_uv`, 0 to 1 from the bottom left. Named `float` and `vec4` uniforms are set with `Uniforms[]` and `UniformColors[]`.
++ `Active` runs or stops the time. `FrameRateLimit` (30) caps the frames. `RenderScale` (1) draws the shader at a fraction of the size and lets GTK stretch it, which a soft backdrop does not show; the demo uses 0.5.
++ `Backend` says what is drawn, `BackendInfo` the OpenGL renderer or why there is none, `CompileError` and `OnCompileError` the log of a shader that does not compile, `FramesPerSecond` what is reached. A shader that fails leaves the gradient, not a black area.
++ Without a GPU path the control paints a gradient from `Color1` to `Color2`, or what `OnFallbackPaint` paints; `FallbackAnimated` moves it slowly, at 15 frames a second at most.
+
+On GTK 4 the widget set gives a control a `GtkGLArea` as an underlay (`Gtk4/lcl/Gtk4GLArea.pas`, `TGtk4Widget.SetUnderlay`): GTK draws it first, then what the control paints itself, then the child controls. OpenGL is called through libepoxy, loaded when first needed and declared by hand in that unit (26 functions); the generated bindings have no OpenGL. The area has its own context, OpenGL 3.2 core or OpenGL ES 3 as GTK decides (`gtk_gl_area_get_api`), draws one triangle that covers it, and is drawn again from a tick callback of the frame clock. The callback is removed while the area is not mapped (a hidden page) and does nothing while the window is minimised.
+
+Controls over the shader: every control placed on a shader view, directly or inside transparent containers, leaves its background transparent instead of asking its parent to paint it (`IACLCompositedBackground`, checked in `acDrawTransparentControlBackground`), and GTK blends its tiles over the shader. The controls are not painted again when the shader moves. Seen working under Vulkan, OpenGL and Cairo on Windows and under Cairo on WSLg: `TACLLabel` (on the view itself and in a panel), `TACLPanel` with `Transparent` and with a semi-transparent `Style.ColorContent`, a panel painting a rounded translucent card in `OnPaint`, `TACLEdit`, `TACLButton`, `TACLComboBox` with its drop-down, `TACLSlider` and `TACLCheckBox` with `Transparent`. Every control that goes through `TACLCustomControl.PaintWindow` takes the same path; the others were not tried one by one (scroll boxes, tree list, group box, page control). A plain LCL control that is not from ACL still asks for an opaque background.
+
+Figures for the Welcome page of the demo, 30 frames a second, `RenderScale` 0.5, Radeon RX 9060 XT, processor seconds of the whole process over 10 s:
+
+| | Window of 1375x943 | Maximised, 3440x1380 |
+|---|---|---|
+| Vulkan, frame of the system | 1.2 s | 1.4 s |
+| OpenGL (`GSK_RENDERER=gl`) | 2.0 s | 5.2 s |
+| Cairo, GTK frame (`gflGtk`) | 2.2 s | 4.9 s |
+| Gradient at 14 frames a second (`LCLGTK4_GL=0`), Vulkan | 0.6 s | 1.8 s |
+| Window minimised, or another page shown | 0.0 to 0.1 s | |
+
+The cost follows the number of pixels of the shader, least under Vulkan; `RenderScale` is what keeps it low. Why GTK's own OpenGL renderer is not the cheapest here was not looked into. Under WSLg OpenGL is software (llvmpipe, an OpenGL ES 3.2 context): the page reaches its 30 frames a second in a 1100x720 window for 1.8 s of processor time over 10 s; `AllowSoftwareGL := False` takes the gradient there instead. `LCLGTK4_GL=0` (or `Gtk4GLDisabled`) switches OpenGL off everywhere.
+
+Under Delphi and on Gtk2 there is no GPU path: the control compiles and paints the gradient, and transparent ACL controls over it work as over any ACL parent (they ask it to paint behind them; with `FallbackAnimated` they are painted again on each step). A GPU path under Delphi would be a child window with a Direct3D 11 swap chain and the shader in HLSL (or GLSL translated, or an OpenGL context made with WGL on that window), which is the easy part; the controls over it are the hard part, since a VCL child window is not blended over another one: they would need layered child windows, or the whole form drawn through DirectComposition. It is not built.
+
+The demo's first page shows it: a shader of our own behind a title, a text, a translucent card with an edit box and a button, a selector of shaders and a slider bound to a uniform. The selector also offers two shaders of the [Luma](https://github.com/frida/luma) project, MIT licence, Copyright (c) 2025-2026 Ole André Vadla Ravnås, kept unchanged in `Demo/Shaders/luma/` with their licence; they are there to show that shaders written for another host (`u_resolution`, `u_time`, `u_scheme`, `u_activity`, `u_pulse`, `v_uv`, `frag_color`, declared in the page's `Prelude`) run as they are. They are read from `Shaders/luma/` beside the program, or one or two folders above it. The last entry does not compile on purpose.
+
 ## Window frame on GTK 4
 
 A window can keep the frame of the system, or take the GTK 4 look: rounded corners, shadow, thin border and a title bar that belongs to the application. The mode is chosen once, before the first form is created:
@@ -172,11 +216,24 @@ or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom|custom-g
 
 + `gfmHeaderBar`: a `GtkHeaderBar` with the buttons of GTK. The form keeps the client size the LCL asked for; the bar is added above it. For any LCL program.
 + `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. On Linux GTK draws the shadow and resizes the window from the shadow around it, as GNOME applications do; the top edge of the caption also resizes.
-+ On Windows `gfmCustom` uses no GTK decoration at all: the window is opaque and undecorated, Windows 11 rounds its corners and draws its shadow and thin border (`DWMWA_WINDOW_CORNER_PREFERENCE`; on Windows 10 the window stays square), and the window resizes from the inner 4 pixels of every edge, the corners over the caption buttons included. The border is the one Windows draws by default. `Gtk4FrameBorderColor` (or `LCLGTK4_FRAME_BORDER=system|window|RRGGBB`) changes it: a colour for every window, or `Gtk4FrameBorderWindow` to let each window ask for its own, which for an ACL form is the skin (`ColorBorder1` when active, `ColorBorder2` when not). Maximised, the window fills the work area with square corners and no border. Floating dock panels and popups are rounded the same way. This works with Vulkan. `Gtk4FrameGtkShadow := True` (or `custom-gtk`) brings back GTK's own shadow and 12 px corners, with Cairo.
++ On Windows `gfmCustom` has two looks, chosen with `Gtk4FrameLook` before `Application.Initialize`. `gflSystem` (default) is for speed and uses no GTK decoration at all: the window is opaque and undecorated, Windows 11 rounds its corners and draws its shadow and thin border (`DWMWA_WINDOW_CORNER_PREFERENCE`; on Windows 10 the window stays square), and the window resizes from the inner 4 pixels of every edge, the corners over the caption buttons included. The border is the one Windows draws by default. `Gtk4FrameBorderColor` (or `LCLGTK4_FRAME_BORDER=system|window|RRGGBB`) changes it: a colour for every window, or `Gtk4FrameBorderWindow` to let each window ask for its own, which for an ACL form is the skin (`ColorBorder1` when active, `ColorBorder2` when not). Maximised, the window fills the work area with square corners and no border. Floating dock panels and popups are rounded the same way. This works with Vulkan.
++ `Gtk4FrameLook := gflGtk` (or `LCLGTK4_FRAME=custom-gtk`) is for the look of a GNOME window: GTK draws the frame itself on a transparent window, as an `AdwApplicationWindow` does, with the values of libadwaita 1.x: corners of 15 px, a soft shadow of 14 px with no offset, a lighter one when the window is not active, a thin light line inside the edge, the same in light and dark. The caption is still painted by ACL. GTK on Windows cannot show a transparent window with OpenGL or Vulkan, so this look runs on Cairo. What it costs on the demo, window maximised on 3440x1440 at 125 %, same scripted input (time GTK spends on one frame, then processor seconds for the step):
+
+| Step | `gflSystem`, Vulkan | `gflGtk`, Cairo |
+|---|---|---|
+| Pointer over the rows of the list, 9 s | 2.0 ms, 1.0 s | 6.2 ms, 3.3 s |
+| Wheel through the 10 000 rows, 10 s | 7.5 ms, 1.6 s | 14.1 ms, 4.1 s |
+| Run on the Orchestration page, 6.5 s | 2.9 ms, 0.6 s | 7.9 ms, 2.0 s |
+| Shader view at 30 frames a second, 10 s, in the 1375x943 window | 1.2 s | 2.2 s |
+| The same, maximised | 1.4 s | 4.9 s |
+| Memory of the process | 350 to 370 MB | 240 to 280 MB |
+
+  Both stay smooth on this machine (30 frames a second and more in every step); the GTK look takes about three times the processor time.
 + The caption is moved by GTK, not by Windows: dragging it to a screen edge does not snap the window and there is no snap layout over the maximise button. Windows only snaps windows that carry its resize frame style, and GDK takes that style away from an undecorated window and sizes it wrongly when it is put back.
 + The icon of the form, or else of the application (`Icon` properties, or a `MAINICON` resource, which the LCL loads into `Application.Icon`), is shown in the caption, the taskbar and Alt+Tab, also when it is assigned while the program runs. The demo has one (`Demo/ACLDemo.ico`, linked as `MAINICON`); without an icon GTK shows its own.
-+ For the GTK-drawn frames, the radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
-+ libadwaita is loaded when it is installed (`adw_init`, colour scheme from ACL's dark mode) and skipped when it is not. `LCLGTK4_ADWAITA=0` skips it.
++ For the GTK-drawn frames, the radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` (15) before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
++ libadwaita is loaded when it is found (`adw_init`, which brings its style sheet, and its colour scheme set from ACL's dark mode) and skipped when it is not. `LCLGTK4_ADWAITA=0` skips it. The frame is the same either way, since the widget set gives the same values itself; libadwaita matters only to GTK's own widgets (the header bar, the alert dialog).
++ A header bar that holds LCL controls (tabs, badges, menu buttons beside GTK's window buttons, as in a libadwaita application) is not done. `gfmHeaderBar` shows a `GtkHeaderBar` with a title only. An LCL control is a GTK widget, so `gtk_header_bar_pack_start` would take it and lay it out from the size it reports, but three things of the widget set assume that every control sits inside the content widget: the control under the pointer is looked up in the content only, the position of a control in its window is the sum of the LCL bounds of its parents (mouse coordinates, popups and hints are placed from it), and a control gets its place from the LCL, not from GTK. A control in the header bar needs the reverse for each: looked up from the window, placed by GTK with its bounds reported back to the LCL, and its origin asked from GTK. That is some 200 to 300 lines in `Gtk4Widgets.pas` and a small unit to pack a control at the start, the end or as the title, and it keeps the Cairo renderer on Windows.
 
 On Windows choose the mode before `Application.Initialize` (or with the variable): the renderer is chosen there.
 
