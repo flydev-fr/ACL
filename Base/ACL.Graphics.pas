@@ -2188,6 +2188,8 @@ end;
 procedure acFillRect(ACanvas: TCanvas; const ARect: TRect; AColor: TAlphaColor; ARadius: Integer); overload;
 var
   LPath: TACL2DRenderPath;
+  LRadius: Single;
+  LSide: Integer;
 begin
   if AColor.IsValid then
   begin
@@ -2197,7 +2199,26 @@ begin
       begin
         LPath := ExPainter.CreatePath;
         try
-          LPath.AddRoundRect(ARect, ARadius, ARadius);
+          LSide := Min(ARect.Width, ARect.Height);
+          if ARadius * 3 > LSide then
+          begin
+            LRadius := Min(ARadius, LSide / 2);
+            LPath.FigureStart;
+            try
+              LPath.AddLine(ARect.Left + LRadius, ARect.Top, ARect.Right - LRadius, ARect.Top);
+              LPath.AddArc(ARect.Right - LRadius, ARect.Top + LRadius, LRadius, LRadius, 270, 90);
+              LPath.AddLine(ARect.Right, ARect.Top + LRadius, ARect.Right, ARect.Bottom - LRadius);
+              LPath.AddArc(ARect.Right - LRadius, ARect.Bottom - LRadius, LRadius, LRadius, 0, 90);
+              LPath.AddLine(ARect.Right - LRadius, ARect.Bottom, ARect.Left + LRadius, ARect.Bottom);
+              LPath.AddArc(ARect.Left + LRadius, ARect.Bottom - LRadius, LRadius, LRadius, 90, 90);
+              LPath.AddLine(ARect.Left, ARect.Bottom - LRadius, ARect.Left, ARect.Top + LRadius);
+              LPath.AddArc(ARect.Left + LRadius, ARect.Top + LRadius, LRadius, LRadius, 180, 90);
+            finally
+              LPath.FigureClose;
+            end;
+          end
+          else
+            LPath.AddRoundRect(ARect, ARadius, ARadius);
           ExPainter.SetGeometrySmoothing(TACLBoolean.True);
           ExPainter.SetPixelOffsetMode(ipomHalf);
           ExPainter.FillPath(LPath, AColor);
