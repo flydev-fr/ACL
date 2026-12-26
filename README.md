@@ -82,7 +82,7 @@ Each LCL control with a handle is one GTK widget that paints itself with Cairo a
 Which renderer is used:
 
 + Linux: Cairo, unless `GSK_RENDERER` is set. Under WSLg OpenGL is software (llvmpipe) and 10 to 25 times dearer than Cairo. The widget set does not detect a real GPU: set `GSK_RENDERER=gl` or `vulkan` to try one.
-+ Windows: Vulkan when the windows have the system frame, Cairo with the two other frame modes. `GSK_RENDERER=cairo` (or `gl`), or `Gtk4WinGpuRenderer := False` before `Application.Initialize`, changes that. The widget set also sets `GDK_WIN32_FORCE_DCOMP=1`, without which the MSYS2 build of GTK 4.22.4 refuses OpenGL and Vulkan. A remote desktop session keeps Cairo.
++ Windows: Vulkan with the system frame and with the custom caption, Cairo with the header bar (and with `custom-gtk`, see the window frame below). `GSK_RENDERER=cairo` (or `gl`), or `Gtk4WinGpuRenderer := False` before `Application.Initialize`, changes that. The widget set also sets `GDK_WIN32_FORCE_DCOMP=1`, without which the MSYS2 build of GTK 4.22.4 refuses OpenGL and Vulkan. A remote desktop session keeps Cairo.
 
 `LCLGTK4_STATS=1` prints counters and times on the error output every second, and totals at the end.
 
@@ -131,9 +131,8 @@ How it is done:
 
 Limits on Windows, besides those above:
 
-+ Under OpenGL or Vulkan, GTK on Windows draws black where a window should be transparent. So the widget set keeps Cairo for the frame modes with a shadow, and ACL draws menus and other popups without their soft shadow under a GPU renderer.
++ Under OpenGL or Vulkan, GTK on Windows draws black where a window should be transparent. So no window relies on transparency there: the custom caption sits on an opaque window that Windows rounds and shadows, popups get their small rounded corners and shadow from Windows too, and the preview rectangle shown while a panel is dragged to a dock zone is opaque. The header bar mode keeps Cairo.
 + The MSYS2 build of GTK 4.22.4 leaves Direct Composition off on this machine unless `GDK_WIN32_FORCE_DCOMP` is set; why is not known. The widget set forces it, which GTK does not do by itself.
-+ A click shorter than about a tenth of a second on a menu item closes the menu without running the item (seen with scripted clicks, with every renderer).
 + `GDK_SCALE` is ignored by GTK on Windows, so only scale 1 was tried (monitor at 125 %).
 + Stubbed: messages between running copies (`ACL.SimpleIPC`), shortcuts, running a program elevated, shutdown, drive change notification (the drive list is read once).
 + `ACL.Web.Http` does not compile: its cURL code is Unix-only.
@@ -148,13 +147,15 @@ uses Gtk4Frame;
   Gtk4FrameMode := gfmCustom;   // gfmNative (default), gfmHeaderBar, gfmCustom
 ```
 
-or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom`, which wins over the program.
+or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom|custom-gtk`, which wins over the program.
 
 + `gfmHeaderBar`: a `GtkHeaderBar` with the buttons of GTK. The form keeps the client size the LCL asked for; the bar is added above it. For any LCL program.
-+ `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. GTK still draws the shadow and resizes the window from the shadow around it, as GNOME applications do; the top edge of the caption also resizes.
-+ The radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
++ `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. On Linux GTK draws the shadow and resizes the window from the shadow around it, as GNOME applications do; the top edge of the caption also resizes.
++ On Windows `gfmCustom` uses no GTK decoration at all: the window is opaque and undecorated, Windows 11 rounds its corners and draws its shadow and thin border (`DWMWA_WINDOW_CORNER_PREFERENCE`; on Windows 10 the window stays square), the title bar follows dark mode, and the window resizes from the inner 4 pixels of every edge. Floating dock panels and popups are rounded the same way. This works with Vulkan. `Gtk4FrameGtkShadow := True` (or `custom-gtk`) brings back GTK's own shadow and 12 px corners, with Cairo.
++ An icon resource named `MAINICON` in the executable is shown in the caption, the taskbar and Alt+Tab. The repository has no icon; without one GTK shows its own.
++ For the GTK-drawn frames, the radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
 + libadwaita is loaded when it is installed (`adw_init`, colour scheme from ACL's dark mode) and skipped when it is not. `LCLGTK4_ADWAITA=0` skips it.
 
-On Windows choose the mode before `Application.Initialize` (or with the variable): the renderer is chosen there, and the two modes with a shadow need Cairo.
+On Windows choose the mode before `Application.Initialize` (or with the variable): the renderer is chosen there.
 
-The default stays the system frame: the custom mode relies on ACL's styled form, which upstream marks as experimental, and under WSLg on X11 GTK reports no compositing, so the frame is square and has no shadow there.
+The default stays the system frame: in the custom mode a plain LCL form has no caption at all, the mode relies on ACL's styled form, which upstream marks as experimental, and under WSLg on X11 GTK reports no compositing, so the frame is square and has no shadow there.
