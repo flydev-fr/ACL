@@ -75,7 +75,9 @@ The Gtk2 and Delphi builds are unchanged: `lazbuild --ws=gtk2 ACLPackage.lpk` th
 Each LCL control with a handle is one GTK widget that paints itself with Cairo and Pango. What it hands to GTK depends on the renderer:
 
 + Under GTK's Cairo renderer, a full repaint is recorded and replayed by GTK. When only a rectangle is invalidated, the control is kept as a grid of 256x128 tiles and only the damaged rectangles are painted again, with a paint clip in the device context.
-+ Under OpenGL or Vulkan, a control is always painted into an image and given to GTK as textures, tile by tile. A recording must not reach a GPU renderer: GTK replays it later, when bitmaps the program drew from are gone, and the program crashes.
++ Under OpenGL or Vulkan, a control is always painted into an image and given to GTK as textures. A recording must not reach a GPU renderer: GTK replays it later, when bitmaps the program drew from are gone, and the program crashes.
++ After a full repaint the new image is compared with the tiles the control had. When at most a third of the tiles changed, only those get a new texture. When more changed (a scroll, a pan), the whole image becomes one texture, which GTK uploads faster than many small ones; a later small change is drawn as tiles over it. On the 10 000 row list at 3440x1380 under Vulkan on Windows, a wheel step went from 10.3 to 7.4 ms per frame: 3.4 ms is ACL painting the rows, the rest is GTK uploading and presenting about 11 MB. The Cairo renderer is unchanged (15.7 ms there, 5.1 ms on Linux at 2400x1300).
++ A scroll still repaints and uploads the whole control. Moving the old image and painting only the uncovered strip would need the list itself to scroll its rows that way; this is not done.
 + A tile of one colour keeps no pixels and becomes a colour node; a transparent tile is skipped. Nested panels cost almost nothing this way.
 + A widget that is unmapped (a hidden page) frees its images under a GPU renderer.
 
@@ -105,7 +107,10 @@ The Graphics page shows 48 to 50 frames a second with all three: its timer sets 
 + Window positions are real on X11 only; on Wayland a window cannot read or set its position.
 + The magnifier can only read the application's own windows, not the screen.
 + No pointer grab: a popup closes when the application loses focus, not on a click in another application.
-+ Not implemented: tray icon, drag and drop with other applications, shell icons, stay-on-top, native menus.
++ Drag and drop with other programs: `TACLDropTarget` takes files and text (`GtkDropTargetAsync`), and ACL's drop source gives files and text (`gdk_drag_begin`). On Linux both go through `text/uri-list` and UTF-8 text. On Windows GTK hands over the formats of Windows as they are, so dropped files are read from `CF_HDROP` and text from `CF_UNICODETEXT`, and dragged files are offered as a shell item list (`Shell IDList Array`), which is what Explorer takes.
++ The folder tree shows the icons of the system: `SHGetFileInfo` on Windows, the icon theme (`GFileInfo` icon, `GtkIconTheme`) on Linux.
++ Tray icon: on Windows, through `Shell_NotifyIcon` with the popup menu and the balloon hint of `TACLTrayIcon`. On Linux it is not implemented (GTK 4 has no status icon; it would need StatusNotifierItem over D-Bus).
++ Not implemented: stay-on-top, native menus.
 + System colours are a fixed light palette.
 + The bindings come from GTK 4.22 headers: a function newer than the installed GTK fails at link time if it is called.
 
@@ -142,7 +147,7 @@ How it is done:
 + Windows code of the widget set is in `Gtk4/lcl/Gtk4Platform.pas`: window positions and the work area through the window handle, monitor DPI, popups that do not take activation. Windows get the native frame (`GTK_CSD=0` unless the variable is set).
 + For ACL, `ACL.Config.inc` defines `ACL_FPC_WINDOWS` and removes `MSWINDOWS` when FPC targets Windows, so the library takes its LCL, Cairo and GLib code everywhere, as on Linux. `ACL_OS_WINDOWS` is set for both Delphi and FPC on Windows, for path rules, calling conventions and file extensions.
 + ACL scales itself from the monitor DPI; the LCL stays at 96.
-+ ACL reads the light or dark setting of Windows from the registry when the program starts. On Linux it asks the desktop portal over D-Bus; on Windows there is no session bus, and without MSYS2 on `PATH` the call logged GLib errors. A change of the Windows setting while the program runs is not followed.
++ ACL reads the light or dark setting of Windows from the registry when the program starts. On Linux it asks the desktop portal over D-Bus; on Windows there is no session bus, and without MSYS2 on `PATH` the call logged GLib errors. A change of the Windows setting while the program runs is followed (`WM_SETTINGCHANGE`).
 
 Limits on Windows, besides those above:
 
@@ -150,9 +155,8 @@ Limits on Windows, besides those above:
 + The MSYS2 build of GTK 4.22.4 leaves Direct Composition off on this machine unless `GDK_WIN32_FORCE_DCOMP` is set; why is not known. The widget set forces it, which GTK does not do by itself.
 + `GDK_SCALE` is ignored by GTK on Windows, so only scale 1 was tried (monitor at 125 %).
 + Stubbed: messages between running copies (`ACL.SimpleIPC`), shortcuts, running a program elevated, shutdown, drive change notification (the drive list is read once).
-+ `ACL.Web.Http` does not compile: its cURL code is Unix-only.
-+ The shell tree has no icons.
-+ Changing the scale in the demo's menu leaves the window at a wrong size (it shrinks one change late), with any frame.
++ `ACL.Web.Http` uses WinInet, as under Delphi: nothing to ship, and the proxy and certificates of Windows apply.
++ GDK resizes a shown window only when it presents it, so a size the program sets later (the demo's Scale menu) is also applied to the window handle at once.
 
 ## Window frame on GTK 4
 
@@ -167,7 +171,7 @@ or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom|custom-g
 
 + `gfmHeaderBar`: a `GtkHeaderBar` with the buttons of GTK. The form keeps the client size the LCL asked for; the bar is added above it. For any LCL program.
 + `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. On Linux GTK draws the shadow and resizes the window from the shadow around it, as GNOME applications do; the top edge of the caption also resizes.
-+ On Windows `gfmCustom` uses no GTK decoration at all: the window is opaque and undecorated, Windows 11 rounds its corners and draws its shadow and thin border (`DWMWA_WINDOW_CORNER_PREFERENCE`; on Windows 10 the window stays square), and the window resizes from the inner 4 pixels of every edge, the corners over the caption buttons included. The border takes the colour of the ACL skin (`ColorBorder1` when the form is active, `ColorBorder2` when it is not). Maximised, the window fills the work area with square corners and no border. Floating dock panels and popups are rounded the same way. This works with Vulkan. `Gtk4FrameGtkShadow := True` (or `custom-gtk`) brings back GTK's own shadow and 12 px corners, with Cairo.
++ On Windows `gfmCustom` uses no GTK decoration at all: the window is opaque and undecorated, Windows 11 rounds its corners and draws its shadow and thin border (`DWMWA_WINDOW_CORNER_PREFERENCE`; on Windows 10 the window stays square), and the window resizes from the inner 4 pixels of every edge, the corners over the caption buttons included. The border is the one Windows draws by default. `Gtk4FrameBorderColor` (or `LCLGTK4_FRAME_BORDER=system|window|RRGGBB`) changes it: a colour for every window, or `Gtk4FrameBorderWindow` to let each window ask for its own, which for an ACL form is the skin (`ColorBorder1` when active, `ColorBorder2` when not). Maximised, the window fills the work area with square corners and no border. Floating dock panels and popups are rounded the same way. This works with Vulkan. `Gtk4FrameGtkShadow := True` (or `custom-gtk`) brings back GTK's own shadow and 12 px corners, with Cairo.
 + The caption is moved by GTK, not by Windows: dragging it to a screen edge does not snap the window and there is no snap layout over the maximise button. Windows only snaps windows that carry its resize frame style, and GDK takes that style away from an undecorated window and sizes it wrongly when it is put back.
 + The icon of the form, or else of the application (`Icon` properties, or a `MAINICON` resource, which the LCL loads into `Application.Icon`), is shown in the caption, the taskbar and Alt+Tab, also when it is assigned while the program runs. The repository has no icon; without one GTK shows its own.
 + For the GTK-drawn frames, the radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
