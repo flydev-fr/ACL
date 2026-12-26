@@ -331,6 +331,10 @@ begin
 
   if BorderStyle in [bsSizeable, bsSizeToolWin] then
   begin
+  {$IFDEF LCLGtk4}
+    if WindowState <> wsMaximized then
+      LRect.Inflate(-dpiApply(4, FCurrentPPI));
+  {$ENDIF}
     LRect.Inflate(-FMetrics.BorderWidth);
     if P.X < LRect.Left then
     begin
@@ -441,6 +445,10 @@ procedure TACLAbstractStyledForm.PaintBorderIcons(ACanvas: TCanvas);
     LColor: TColor;
   begin
     LColor := $808080;
+  {$IFDEF LCLGtk4}
+    if AButton = TFormButton.Close then
+      Exit(TAlphaColor.FromColor($2311E8, 255));
+  {$ENDIF}
     if AButton = TFormButton.Close then
       LColor := Style.ColorBorder1.AsColor;
     Result := TAlphaColor.FromColor(LColor, 40);
@@ -469,7 +477,13 @@ begin
         TFormButton.Maximize:
           LGlyphs.Draw(ACanvas, LRect, 1 + Ord(WindowState = wsMaximized));
         TFormButton.Close:
-          LGlyphs.Draw(ACanvas, LRect, 3);
+          begin
+          {$IFDEF LCLGtk4}
+            if (HoveredId = HTCLOSE) and (PressedId <> HTCLOSE) then
+              LGlyphs.ApplyTint(TACLPixel32.Create(clWhite));
+          {$ENDIF}
+            LGlyphs.Draw(ACanvas, LRect, 3);
+          end;
       end;
     end;
   finally
