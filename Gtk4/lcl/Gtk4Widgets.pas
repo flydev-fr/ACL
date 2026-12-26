@@ -13,6 +13,7 @@ type
   TGtk4Window = class;
 
   TGtk4Tile = record
+    Base: Boolean;
     Color: Cardinal;
     Node: PGskRenderNode;
     Surface: Pcairo_surface_t;
@@ -20,6 +21,8 @@ type
 
   TGtk4Widget = class
   private
+    FBase: Pcairo_surface_t;
+    FBaseNode: PGskRenderNode;
     FBounds: TRect;
     FDamage: Pcairo_region_t;
     FLCLObject: TWinControl;
@@ -1390,6 +1393,42 @@ begin
       cairo_surface_destroy(FTiles[I].Surface);
   end;
   FTiles := nil;
+  if FBaseNode <> nil then
+    gsk_render_node_unref(FBaseNode);
+  FBaseNode := nil;
+  if FBase <> nil then
+    cairo_surface_destroy(FBase);
+  FBase := nil;
+end;
+
+function TileSame(AFirst: PByte; AFirstStride: Integer; ASecond: PByte; ASecondStride: Integer;
+  AWidth, AHeight: Integer): Boolean;
+var
+  Y: Integer;
+begin
+  for Y := 0 to AHeight - 1 do
+    if CompareByte((AFirst + PtrInt(AFirstStride) * Y)^, (ASecond + PtrInt(ASecondStride) * Y)^, AWidth * 4) <> 0 then
+      Exit(False);
+  Result := True;
+end;
+
+function TileOpaque(AData: PByte; AStride, AWidth, AHeight: Integer): Boolean;
+var
+  LPixel: PCardinal;
+  X: Integer;
+  Y: Integer;
+begin
+  for Y := 0 to AHeight - 1 do
+  begin
+    LPixel := PCardinal(AData + PtrInt(AStride) * Y);
+    for X := 0 to AWidth - 1 do
+    begin
+      if LPixel^ shr 24 <> 255 then
+        Exit(False);
+      Inc(LPixel);
+    end;
+  end;
+  Result := True;
 end;
 
 procedure TGtk4Widget.PaintTiles(AWidth, AHeight, AScale: Integer; ADamage: Pcairo_region_t);
@@ -1399,16 +1438,23 @@ const
 var
   I: Integer;
   J: Integer;
+  LAnyBase: Boolean;
   LBase: Pcairo_surface_t;
+  LBaseData: PByte;
   LBox: cairo_rectangle_int_t;
   LCairo: Pcairo_t;
+  LChanged: array of Boolean;
+  LChangedCount: Integer;
   LCols: Integer;
   LColor: Cardinal;
   LCount: Integer;
   LData: PByte;
+  LKeep: Boolean;
   LNew: Pcairo_surface_t;
   LOneColor: array of Boolean;
+  LOneCount: Integer;
   LShared: Boolean;
+  LSplit: Boolean;
   LUsed: Integer;
   LNodes: array of PGskRenderNode;
   LRect: cairo_rectangle_int_t;
@@ -1425,13 +1471,64 @@ var
     LTile.height := Min(TileHeight, AHeight - LTile.y);
   end;
 
+  function TileData(ASurface: Pcairo_surface_t): PByte;
+  begin
+    Result := cairo_image_surface_get_data(ASurface) + PtrInt(cairo_image_surface_get_stride(ASurface)) * LTile.y * AScale +
+      PtrInt(LTile.x) * AScale * 4;
+  end;
+
+  procedure TileRelease(AIndex: Integer);
+  begin
+    if FTiles[AIndex].Node <> nil then
+      gsk_render_node_unref(FTiles[AIndex].Node);
+    if FTiles[AIndex].Surface <> nil then
+      cairo_surface_destroy(FTiles[AIndex].Surface);
+    FTiles[AIndex].Node := nil;
+    FTiles[AIndex].Surface := nil;
+    FTiles[AIndex].Base := False;
+  end;
+
+  procedure TileCopy(AIndex: Integer; ASource: PByte; ASourceStride: Integer);
+  var
+    LRow: Integer;
+  begin
+    FTiles[AIndex].Surface := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale);
+    for LRow := 0 to LTile.height * AScale - 1 do
+      Move((ASource + PtrInt(ASourceStride) * LRow)^, (cairo_image_surface_get_data(FTiles[AIndex].Surface) +
+        PtrInt(cairo_image_surface_get_stride(FTiles[AIndex].Surface)) * LRow)^, LTile.width * AScale * 4);
+    cairo_surface_mark_dirty(FTiles[AIndex].Surface);
+    cairo_surface_set_device_scale(FTiles[AIndex].Surface, AScale, AScale);
+  end;
+
+  procedure TileShare(AIndex: Integer; ASource: Pcairo_surface_t);
+  begin
+    FTiles[AIndex].Surface := cairo_image_surface_create_for_data(TileData(ASource), CAIRO_FORMAT_ARGB32,
+      LTile.width * AScale, LTile.height * AScale, cairo_image_surface_get_stride(ASource));
+    cairo_surface_set_user_data(FTiles[AIndex].Surface, @FTileBaseKey, cairo_surface_reference(ASource), @TileBaseRelease);
+    cairo_surface_set_device_scale(FTiles[AIndex].Surface, AScale, AScale);
+  end;
+
+  function TileCurrent(AIndex: Integer; AData: PByte): Boolean;
+  begin
+    if FTiles[AIndex].Base then
+      Result := TileSame(AData, LStride, TileData(FBase), cairo_image_surface_get_stride(FBase),
+        LTile.width * AScale, LTile.height * AScale)
+    else if FTiles[AIndex].Surface <> nil then
+      Result := TileSame(AData, LStride, cairo_image_surface_get_data(FTiles[AIndex].Surface),
+        cairo_image_surface_get_stride(FTiles[AIndex].Surface), LTile.width * AScale, LTile.height * AScale)
+    else
+      Result := TileOneColor(AData, LStride, LTile.width * AScale, LTile.height * AScale, LColor) and
+        (LColor = FTiles[AIndex].Color);
+  end;
+
 begin
   LCols := (AWidth + TileWidth - 1) div TileWidth;
   LCount := LCols * ((AHeight + TileHeight - 1) div TileHeight);
   if (ADamage = nil) or (Length(FTiles) <> LCount) then
   begin
-    DropTiles;
-    SetLength(FTiles, LCount);
+    LKeep := (ADamage = nil) and (LCount > 0) and (Length(FTiles) = LCount);
+    if not LKeep then
+      DropTiles;
     LBase := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, AWidth * AScale, AHeight * AScale);
     cairo_surface_set_device_scale(LBase, AScale, AScale);
     LCairo := cairo_create(LBase);
@@ -1443,40 +1540,89 @@ begin
     end;
     cairo_surface_flush(LBase);
     LStride := cairo_image_surface_get_stride(LBase);
-    SetLength(LOneColor, LCount);
-    LShared := True;
-    for I := 0 to LCount - 1 do
+    LBaseData := cairo_image_surface_get_data(LBase);
+    if LKeep then
     begin
-      TileBounds(I);
-      LOneColor[I] := TileOneColor(
-        cairo_image_surface_get_data(LBase) + PtrInt(LStride) * LTile.y * AScale + PtrInt(LTile.x) * AScale * 4,
-        LStride, LTile.width * AScale, LTile.height * AScale, FTiles[I].Color);
-      if LOneColor[I] then
-        LShared := False;
-    end;
-    for I := 0 to LCount - 1 do
-    begin
-      TileBounds(I);
-      FTiles[I].Node := nil;
-      FTiles[I].Surface := nil;
-      if LOneColor[I] then
-        Continue;
-      LData := cairo_image_surface_get_data(LBase) + PtrInt(LStride) * LTile.y * AScale + PtrInt(LTile.x) * AScale * 4;
-      if LShared then
+      SetLength(LChanged, LCount);
+      LChangedCount := 0;
+      I := 0;
+      while (I < LCount) and (LChangedCount * 3 <= LCount) do
       begin
-        FTiles[I].Surface := cairo_image_surface_create_for_data(LData, CAIRO_FORMAT_ARGB32, LTile.width * AScale,
-          LTile.height * AScale, LStride);
-        cairo_surface_set_user_data(FTiles[I].Surface, @FTileBaseKey, cairo_surface_reference(LBase), @TileBaseRelease);
+        TileBounds(I);
+        LChanged[I] := not TileCurrent(I, TileData(LBase));
+        if LChanged[I] then
+          Inc(LChangedCount);
+        Inc(I);
+      end;
+      LKeep := LChangedCount * 3 <= LCount;
+      if LKeep and (FBase <> nil) then
+        for I := 0 to LCount - 1 do
+          if LChanged[I] and LKeep then
+          begin
+            TileBounds(I);
+            LKeep := TileOpaque(TileData(LBase), LStride, LTile.width * AScale, LTile.height * AScale);
+          end;
+    end;
+    if LKeep then
+    begin
+      for I := 0 to LCount - 1 do
+        if LChanged[I] then
+        begin
+          TileBounds(I);
+          TileRelease(I);
+          LData := TileData(LBase);
+          if not TileOneColor(LData, LStride, LTile.width * AScale, LTile.height * AScale, FTiles[I].Color) or
+            ((FBase <> nil) and (FTiles[I].Color shr 24 = 0)) then
+            TileCopy(I, LData, LStride);
+        end;
+    end
+    else
+    begin
+      DropTiles;
+      SetLength(FTiles, LCount);
+      SetLength(LOneColor, LCount);
+      LOneCount := 0;
+      for I := 0 to LCount - 1 do
+      begin
+        TileBounds(I);
+        LOneColor[I] := TileOneColor(TileData(LBase), LStride, LTile.width * AScale, LTile.height * AScale,
+          FTiles[I].Color);
+        if LOneColor[I] then
+          Inc(LOneCount);
+      end;
+      if (LCount > 1) and (LOneCount * 2 < LCount) and TextureNodes(FWidget) then
+      begin
+        for I := 0 to LCount - 1 do
+        begin
+          FTiles[I].Node := nil;
+          FTiles[I].Surface := nil;
+          FTiles[I].Base := True;
+        end;
+        FBase := cairo_surface_reference(LBase);
+        LTileRect.origin.x := 0;
+        LTileRect.origin.y := 0;
+        LTileRect.size.width := AWidth;
+        LTileRect.size.height := AHeight;
+        Gtk4Count(gcTiles);
+        FBaseNode := TileTextureNode(FBase, LTileRect);
       end
       else
       begin
-        FTiles[I].Surface := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale);
-        for J := 0 to LTile.height * AScale - 1 do
-          Move((LData + PtrInt(LStride) * J)^, (cairo_image_surface_get_data(FTiles[I].Surface) +
-            PtrInt(cairo_image_surface_get_stride(FTiles[I].Surface)) * J)^, LTile.width * AScale * 4);
-        cairo_surface_mark_dirty(FTiles[I].Surface);
+        LShared := LOneCount = 0;
+        for I := 0 to LCount - 1 do
+        begin
+          TileBounds(I);
+          FTiles[I].Node := nil;
+          FTiles[I].Surface := nil;
+          FTiles[I].Base := False;
+          if LOneColor[I] then
+            Continue;
+          if LShared then
+            TileShare(I, LBase)
+          else
+            TileCopy(I, TileData(LBase), LStride);
+        end;
       end;
-      cairo_surface_set_device_scale(FTiles[I].Surface, AScale, AScale);
     end;
     cairo_surface_destroy(LBase);
   end
@@ -1495,13 +1641,14 @@ begin
       cairo_destroy(LCairo);
     end;
     cairo_surface_flush(LBase);
+    LSplit := False;
     for I := 0 to LCount - 1 do
     begin
       TileBounds(I);
       if cairo_region_contains_rectangle(ADamage, @LTile) = CAIRO_REGION_OVERLAP_OUT then
         Continue;
       LNew := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale);
-      if (FTiles[I].Surface = nil) and (FTiles[I].Color <> 0) then
+      if not FTiles[I].Base and (FTiles[I].Surface = nil) and (FTiles[I].Color <> 0) then
       begin
         FillDWord(cairo_image_surface_get_data(LNew)^,
           cairo_image_surface_get_stride(LNew) div 4 * LTile.height * AScale, FTiles[I].Color);
@@ -1510,7 +1657,12 @@ begin
       cairo_surface_set_device_scale(LNew, AScale, AScale);
       LCairo := cairo_create(LNew);
       cairo_set_operator(LCairo, CAIRO_OPERATOR_SOURCE);
-      if FTiles[I].Surface <> nil then
+      if FTiles[I].Base then
+      begin
+        cairo_set_source_surface(LCairo, FBase, -LTile.x, -LTile.y);
+        cairo_paint(LCairo);
+      end
+      else if FTiles[I].Surface <> nil then
       begin
         cairo_set_source_surface(LCairo, FTiles[I].Surface, 0, 0);
         cairo_paint(LCairo);
@@ -1524,14 +1676,13 @@ begin
       cairo_set_source_surface(LCairo, LBase, -LTile.x, -LTile.y);
       cairo_paint(LCairo);
       cairo_destroy(LCairo);
-      if FTiles[I].Node <> nil then
-        gsk_render_node_unref(FTiles[I].Node);
-      if FTiles[I].Surface <> nil then
-        cairo_surface_destroy(FTiles[I].Surface);
-      FTiles[I].Node := nil;
+      TileRelease(I);
       FTiles[I].Surface := LNew;
       cairo_surface_flush(LNew);
-      if TileOneColor(cairo_image_surface_get_data(LNew), cairo_image_surface_get_stride(LNew), LTile.width * AScale,
+      if (FBase <> nil) and not TileOpaque(cairo_image_surface_get_data(LNew), cairo_image_surface_get_stride(LNew),
+        LTile.width * AScale, LTile.height * AScale) then
+        LSplit := True
+      else if TileOneColor(cairo_image_surface_get_data(LNew), cairo_image_surface_get_stride(LNew), LTile.width * AScale,
         LTile.height * AScale, LColor) then
       begin
         cairo_surface_destroy(LNew);
@@ -1540,12 +1691,37 @@ begin
       end;
     end;
     cairo_surface_destroy(LBase);
+    if LSplit then
+      for I := 0 to LCount - 1 do
+        if FTiles[I].Base then
+        begin
+          TileBounds(I);
+          FTiles[I].Base := False;
+          TileShare(I, FBase);
+        end;
   end;
-  SetLength(LNodes, LCount);
+  LAnyBase := False;
+  for I := 0 to LCount - 1 do
+    LAnyBase := LAnyBase or FTiles[I].Base;
+  if not LAnyBase then
+  begin
+    if FBaseNode <> nil then
+      gsk_render_node_unref(FBaseNode);
+    FBaseNode := nil;
+    if FBase <> nil then
+      cairo_surface_destroy(FBase);
+    FBase := nil;
+  end;
+  SetLength(LNodes, LCount + 1);
   LUsed := 0;
+  if FBaseNode <> nil then
+  begin
+    LNodes[0] := FBaseNode;
+    LUsed := 1;
+  end;
   for I := 0 to LCount - 1 do
   begin
-    if (FTiles[I].Surface = nil) and (FTiles[I].Color shr 24 = 0) then
+    if FTiles[I].Base or ((FTiles[I].Surface = nil) and (FTiles[I].Color shr 24 = 0)) then
       Continue;
     if FTiles[I].Node = nil then
     begin
@@ -1720,7 +1896,11 @@ begin
   LFull := FNeedsPaint or (FPaintNode = nil) or (FPaintSize.cx <> LWidth) or (FPaintSize.cy <> LHeight) or
     ((FTiles <> nil) and (FTileScale <> LScale));
   if LFull then
-    DropTiles
+  begin
+    if (FPaintNode = nil) or (FPaintSize.cx <> LWidth) or (FPaintSize.cy <> LHeight) or (FTileScale <> LScale) or
+      not TextureNodes(FWidget) then
+      DropTiles;
+  end
   else if FDamage <> nil then
   begin
     if FTiles = nil then
