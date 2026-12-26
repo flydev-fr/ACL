@@ -4,6 +4,7 @@ program ACLDemo;
 {$R ACLDemo.res}
 {$ENDIF}
 {$IF DEFINED(LCLGtk4) AND DEFINED(MSWINDOWS)}
+{$APPTYPE GUI}
 {$R ACLDemo.icon.res}
 {$IFEND}
 

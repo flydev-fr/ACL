@@ -1088,7 +1088,8 @@ begin
           begin
             if (eoAbortIfHangs in AOptions) and (GetTickCount64 - LTimestamp > HangTimeout) then
             begin
-              Writeln('WARNING: "', ACmdLine, '" is running for too long! Abort!');
+              if IsConsole then
+                Writeln('WARNING: "', ACmdLine, '" is running for too long! Abort!');
               Abort;
             end;
           end

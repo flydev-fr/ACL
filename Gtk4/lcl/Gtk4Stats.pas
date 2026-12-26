@@ -5,6 +5,7 @@ unit Gtk4Stats;
 interface
 
 uses
+  {$IFDEF MSWINDOWS}Windows,{$ENDIF}
   SysUtils, gtk4;
 
 type
@@ -20,6 +21,7 @@ function Gtk4Tick: Int64; inline;
 procedure Gtk4Tock(AClock: TGtk4Clock; AStart: Int64); inline;
 procedure Gtk4StatsWatchClock(AClock: PGdkFrameClock);
 procedure Gtk4StatsStart;
+procedure Gtk4Log(const ALine: string);
 
 implementation
 
@@ -36,6 +38,40 @@ var
   FFrameStart: Int64;
   FFirstFrame: Boolean;
   FProcessStart: Int64;
+
+{$IFDEF MSWINDOWS}
+var
+  FLogHandle: THandle;
+  FLogChecked: Boolean;
+
+procedure Gtk4Log(const ALine: string);
+var
+  LText: string;
+  LWritten: DWORD;
+begin
+  if not FLogChecked then
+  begin
+    FLogChecked := True;
+    FLogHandle := GetStdHandle(STD_ERROR_HANDLE);
+    if (FLogHandle = INVALID_HANDLE_VALUE) or (GetFileType(FLogHandle) = FILE_TYPE_UNKNOWN) then
+      FLogHandle := 0;
+  end;
+  if FLogHandle = 0 then
+    Exit;
+  LText := ALine + LineEnding;
+  LWritten := 0;
+  WriteFile(FLogHandle, PChar(LText)^, Length(LText), LWritten, nil);
+end;
+{$ELSE}
+procedure Gtk4Log(const ALine: string);
+begin
+  {$I-}
+  WriteLn(StdErr, ALine);
+  Flush(StdErr);
+  {$I+}
+  InOutRes := 0;
+end;
+{$ENDIF}
 
 procedure Gtk4Count(ACounter: TGtk4Counter; AAmount: Int64);
 begin
@@ -74,8 +110,7 @@ begin
       LLine := LLine + ' ' + ClockNames[LClock] + '=' + IntToStr(FClocks[LClock])
     else
       LLine := LLine + ' ' + ClockNames[LClock] + '=' + IntToStr(FClocks[LClock] - FLastClocks[LClock]);
-  WriteLn(StdErr, LLine);
-  Flush(StdErr);
+  Gtk4Log(LLine);
   FLastCounters := FCounters;
   FLastClocks := FClocks;
 end;
@@ -103,8 +138,7 @@ begin
   if not FFirstFrame then
   begin
     FFirstFrame := True;
-    WriteLn(StdErr, 'lclgtk4-first-frame ms=', (g_get_monotonic_time - FProcessStart) div 1000);
-    Flush(StdErr);
+    Gtk4Log('lclgtk4-first-frame ms=' + IntToStr((g_get_monotonic_time - FProcessStart) div 1000));
   end;
 end;
 
