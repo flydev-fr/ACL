@@ -30,6 +30,7 @@ function Gtk4WinIconSize(ABig: Boolean): LongInt;
 function Gtk4WinLogicalDpi: Integer;
 procedure Gtk4WinMoveClient(AWindow: PtrUInt; AX, AY: LongInt);
 procedure Gtk4WinNoActivate(AWindow: PtrUInt);
+procedure Gtk4WinResizeBy(AWindow: PtrUInt; AWidth, AHeight: LongInt);
 function Gtk4WinPrimaryScale: Integer;
 procedure Gtk4WinSetTopMost(AWindow: PtrUInt; AValue: Boolean);
 function Gtk4WinSurfaceHandle(ASurface: PGdkSurface): PtrUInt;
@@ -185,6 +186,17 @@ begin
     Exit;
   SetPropW(HWND(AWindow), NoActivateProp, HANDLE(GetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC)));
   SetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC, PtrInt(@NoActivateProc));
+end;
+
+procedure Gtk4WinResizeBy(AWindow: PtrUInt; AWidth, AHeight: LongInt);
+var
+  LRect: Windows.TRect;
+begin
+  if (AWindow = 0) or IsZoomed(HWND(AWindow)) or IsIconic(HWND(AWindow)) or
+    not Windows.GetWindowRect(HWND(AWindow), LRect) then
+    Exit;
+  Windows.SetWindowPos(HWND(AWindow), 0, 0, 0, LRect.Right - LRect.Left + AWidth, LRect.Bottom - LRect.Top + AHeight,
+    SWP_NOMOVE or SWP_NOZORDER or SWP_NOACTIVATE);
 end;
 
 function Gtk4WinZoomed(AWindow: PtrUInt): Boolean;

@@ -2434,6 +2434,7 @@ end;
 procedure TGtk4Window.SetBounds(const ARect: TRect);
 var
   LHeight: Integer;
+  LOld: TSize;
   LWidth: Integer;
 begin
   if ((ARect.Left <> FPosition.X) or (ARect.Top <> FPosition.Y)) and (Gtk4AllocateDepth = 0) and (FWindow <> nil) and
@@ -2450,6 +2451,7 @@ begin
     FBounds := ARect;
     Exit;
   end;
+  LOld := Size(FBounds.Right - FBounds.Left, FBounds.Bottom - FBounds.Top);
   FBounds := ARect;
   if Gtk4AllocateDepth = 0 then
   begin
@@ -2457,6 +2459,12 @@ begin
       FNormalSize := Size(LWidth, LHeight);
     gtk_window_set_default_size(FWindow, LWidth, LHeight + Gtk4FrameExtraHeight(FWindow));
     gtk_widget_queue_resize(FWidget);
+    {$IFDEF MSWINDOWS}
+    if (gtk_widget_get_mapped(PGtkWidget(FWindow)) <> 0) and (gtk_window_is_fullscreen(FWindow) = 0) and
+      (gtk_native_get_surface(PGtkNative(FWindow)) <> nil) then
+      Gtk4WinResizeBy(Gtk4WinSurfaceHandle(gtk_native_get_surface(PGtkNative(FWindow))),
+        (LWidth - LOld.cx) * NativeScale, (LHeight - LOld.cy) * NativeScale);
+    {$ENDIF}
   end;
 end;
 
