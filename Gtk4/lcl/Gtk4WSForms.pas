@@ -5,7 +5,7 @@ unit Gtk4WSForms;
 interface
 
 uses
-  Classes, SysUtils, Types, LCLType, Controls, Graphics, Forms, WSControls, WSForms, WSLCLClasses, gtk4, Gtk4Widgets,
+  Classes, SysUtils, Types, LCLType, Controls, Graphics, Forms, WSControls, WSForms, WSLCLClasses, gtk4, Gtk4Frame, Gtk4Widgets,
   Gtk4WSControls;
 
 type
@@ -41,7 +41,7 @@ end;
 
 procedure ApplyBorderStyle(AWindow: TGtk4Window; AStyle: TFormBorderStyle);
 begin
-  gtk_window_set_decorated(AWindow.Window, Ord(AStyle <> bsNone));
+  gtk_window_set_decorated(AWindow.Window, Ord((AStyle <> bsNone) and not Gtk4FrameSystem));
   gtk_window_set_resizable(AWindow.Window, Ord(AStyle in [bsSizeable, bsSizeToolWin, bsNone]));
 end;
 

@@ -9,7 +9,16 @@ uses
   Types, gtk4;
 
 {$IFDEF MSWINDOWS}
+type
+  TGtk4WinHitTest = function(AData: Pointer; AX, AY: LongInt): LongInt;
+
+procedure Gtk4WinApplyDark(AWindow: PtrUInt);
 procedure Gtk4WinBeforeInit(AGpuAllowed: Boolean);
+procedure Gtk4WinFrameInstall(AWindow: PtrUInt; AHitTest: TGtk4WinHitTest; AData: Pointer);
+procedure Gtk4WinFrameRemove(AWindow: PtrUInt);
+procedure Gtk4WinRound(AWindow: PtrUInt; ASmall: Boolean);
+procedure Gtk4WinSetDark(ADark: Boolean);
+procedure Gtk4WinSetIcon(AWindow: PtrUInt);
 function Gtk4WinClientOrigin(AWindow: PtrUInt; out AX, AY: LongInt): Boolean;
 function Gtk4WinCursorPos(out APoint: TPoint): Boolean;
 function Gtk4WinLogicalDpi: Integer;
@@ -175,6 +184,139 @@ end;
 function Gtk4WinZoomed(AWindow: PtrUInt): Boolean;
 begin
   Result := IsZoomed(HWND(AWindow));
+end;
+
+const
+  FrameProp = 'LclGtk4Frame';
+  DwmUseImmersiveDarkMode = 20;
+  DwmWindowCornerPreference = 33;
+  DwmCornerRound = 2;
+  DwmCornerRoundSmall = 3;
+
+type
+  PFrameData = ^TFrameData;
+  TFrameData = record
+    Proc: WNDPROC;
+    HitTest: TGtk4WinHitTest;
+    Data: Pointer;
+  end;
+
+var
+  FWinDark: LongBool;
+
+function DwmSetWindowAttribute(AWindow: HWND; AAttribute: DWORD; AValue: Pointer; ASize: DWORD): HRESULT; stdcall;
+  external 'dwmapi.dll' name 'DwmSetWindowAttribute';
+
+function FrameProc(AWindow: HWND; AMsg: UINT; AWParam: WPARAM; ALParam: LPARAM): LRESULT; stdcall;
+var
+  LClient: Windows.TRect;
+  LCode: LongInt;
+  LData: PFrameData;
+  LPoint: Windows.TPoint;
+  LProc: WNDPROC;
+begin
+  LData := PFrameData(GetPropW(AWindow, FrameProp));
+  if LData = nil then
+    Exit(DefWindowProcW(AWindow, AMsg, AWParam, ALParam));
+  LProc := LData^.Proc;
+  case AMsg of
+    WM_NCHITTEST:
+      if Assigned(LData^.HitTest) and not IsZoomed(AWindow) then
+      begin
+        LPoint.X := SmallInt(LoWord(DWORD(ALParam)));
+        LPoint.Y := SmallInt(HiWord(DWORD(ALParam)));
+        Windows.ScreenToClient(AWindow, LPoint);
+        Windows.GetClientRect(AWindow, LClient);
+        if Windows.PtInRect(LClient, LPoint) then
+        begin
+          LCode := LData^.HitTest(LData^.Data, LPoint.X, LPoint.Y);
+          if (LCode >= HTLEFT) and (LCode <= HTBOTTOMRIGHT) then
+            Exit(LCode);
+        end;
+      end;
+    WM_NCDESTROY:
+      begin
+        SetWindowLongPtrW(AWindow, GWLP_WNDPROC, PtrInt(LProc));
+        RemovePropW(AWindow, FrameProp);
+        Dispose(LData);
+      end;
+  end;
+  Result := CallWindowProcW(LProc, AWindow, AMsg, AWParam, ALParam);
+end;
+
+procedure Gtk4WinApplyDark(AWindow: PtrUInt);
+begin
+  if AWindow <> 0 then
+    DwmSetWindowAttribute(HWND(AWindow), DwmUseImmersiveDarkMode, @FWinDark, SizeOf(FWinDark));
+end;
+
+procedure Gtk4WinFrameInstall(AWindow: PtrUInt; AHitTest: TGtk4WinHitTest; AData: Pointer);
+var
+  LData: PFrameData;
+begin
+  if (AWindow = 0) or (GetPropW(HWND(AWindow), FrameProp) <> 0) then
+    Exit;
+  New(LData);
+  LData^.Proc := WNDPROC(GetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC));
+  LData^.HitTest := AHitTest;
+  LData^.Data := AData;
+  SetPropW(HWND(AWindow), FrameProp, HANDLE(LData));
+  SetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC, PtrInt(@FrameProc));
+  Gtk4WinRound(AWindow, False);
+  Gtk4WinApplyDark(AWindow);
+  Windows.SetWindowPos(HWND(AWindow), 0, 0, 0, 0, 0,
+    SWP_FRAMECHANGED or SWP_NOMOVE or SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE);
+end;
+
+procedure Gtk4WinFrameRemove(AWindow: PtrUInt);
+var
+  LData: PFrameData;
+begin
+  if AWindow = 0 then
+    Exit;
+  LData := PFrameData(GetPropW(HWND(AWindow), FrameProp));
+  if LData <> nil then
+    LData^.HitTest := nil;
+end;
+
+procedure Gtk4WinRound(AWindow: PtrUInt; ASmall: Boolean);
+var
+  LValue: DWORD;
+begin
+  if AWindow = 0 then
+    Exit;
+  if ASmall then
+    LValue := DwmCornerRoundSmall
+  else
+    LValue := DwmCornerRound;
+  DwmSetWindowAttribute(HWND(AWindow), DwmWindowCornerPreference, @LValue, SizeOf(LValue));
+end;
+
+function DarkEnum(AWindow: HWND; AParam: LPARAM): BOOL; stdcall;
+begin
+  Gtk4WinApplyDark(AWindow);
+  Result := True;
+end;
+
+procedure Gtk4WinSetDark(ADark: Boolean);
+begin
+  FWinDark := ADark;
+  EnumThreadWindows(GetCurrentThreadId, @DarkEnum, 0);
+end;
+
+procedure Gtk4WinSetIcon(AWindow: PtrUInt);
+var
+  LBig: HICON;
+  LSmall: HICON;
+begin
+  if (AWindow = 0) or (FindResourceW(HInstance, 'MAINICON', PWideChar(RT_GROUP_ICON)) = 0) then
+    Exit;
+  LBig := LoadImageW(HInstance, 'MAINICON', IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
+  LSmall := LoadImageW(HInstance, 'MAINICON', IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+  if LBig <> 0 then
+    SendMessageW(HWND(AWindow), WM_SETICON, ICON_BIG, LPARAM(LBig));
+  if LSmall <> 0 then
+    SendMessageW(HWND(AWindow), WM_SETICON, ICON_SMALL, LPARAM(LSmall));
 end;
 
 procedure Gtk4WinSetTopMost(AWindow: PtrUInt; AValue: Boolean);

@@ -5,12 +5,13 @@ unit Gtk4Frame;
 interface
 
 uses
-  SysUtils, dynlibs, gtk4;
+  SysUtils, dynlibs, gtk4, Gtk4Platform;
 
 type
   TGtk4FrameMode = (gfmNative, gfmHeaderBar, gfmCustom);
 
 var
+  Gtk4FrameGtkShadow: Boolean = False;
   Gtk4FrameMode: TGtk4FrameMode = gfmNative;
   Gtk4FrameRadius: Integer = 12;
   Gtk4FrameUseAdwaita: Boolean = True;
@@ -22,6 +23,7 @@ procedure Gtk4FrameInstall(AWindow: PGtkWindow; AContent: PGtkWidget);
 function Gtk4FrameOf(AWindow: PGtkWindow): TGtk4FrameMode;
 procedure Gtk4FrameSetCss(const ACss: AnsiString);
 procedure Gtk4FrameSetDark(ADark: Boolean);
+function Gtk4FrameSystem: Boolean;
 
 implementation
 
@@ -112,7 +114,12 @@ begin
     else if LEnv = 'headerbar' then
       Gtk4FrameMode := gfmHeaderBar
     else if LEnv = 'custom' then
+      Gtk4FrameMode := gfmCustom
+    else if LEnv = 'custom-gtk' then
+    begin
       Gtk4FrameMode := gfmCustom;
+      Gtk4FrameGtkShadow := True;
+    end;
   end;
   Result := Gtk4FrameMode;
 end;
@@ -147,6 +154,11 @@ begin
   gtk_style_context_add_provider_for_display(gdk_display_get_default, PGtkStyleProvider(FCss), 600);
   if FDarkSet then
     ApplyDark;
+end;
+
+function Gtk4FrameSystem: Boolean;
+begin
+  Result := {$IFDEF MSWINDOWS}(Gtk4FrameCurrent = gfmCustom) and not Gtk4FrameGtkShadow{$ELSE}False{$ENDIF};
 end;
 
 function Gtk4FrameAdwaita: Boolean;
@@ -188,6 +200,12 @@ begin
   EnsureInit;
   if Gtk4FrameMode = gfmNative then
     Exit;
+  if Gtk4FrameSystem then
+  begin
+    gtk_window_set_decorated(AWindow, 0);
+    g_object_set_data(PGObject(AWindow), ModeKey, Pointer(PtrUInt(Ord(Gtk4FrameMode) + 1)));
+    Exit;
+  end;
   gtk_widget_add_css_class(PGtkWidget(AWindow), 'lcl-frame');
   gtk_widget_add_css_class(AContent, 'lcl-frame-content');
   gtk_widget_set_overflow(AContent, GTK_OVERFLOW_HIDDEN);
@@ -224,6 +242,7 @@ begin
     Exit;
   FDark := ADark;
   FDarkSet := True;
+  {$IFDEF MSWINDOWS}Gtk4WinSetDark(ADark);{$ENDIF}
   if FInitDone then
     ApplyDark;
 end;

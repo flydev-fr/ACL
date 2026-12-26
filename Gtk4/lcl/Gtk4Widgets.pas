@@ -70,6 +70,7 @@ type
     FClampTries: Integer;
     FClampWanted: TSize;
     FFocus: TGtk4Widget;
+    FFrameHandle: PtrUInt;
     FMinSize: TSize;
     FMoveTime: Int64;
     FPlaceTicks: Integer;
@@ -77,6 +78,9 @@ type
     FPosition: TPoint;
     FWindow: PGtkWindow;
     function ContentOffset: TPoint;
+    {$IFDEF MSWINDOWS}
+    procedure InstallWinFrame;
+    {$ENDIF}
     procedure MoveNative;
     function NativeScale: Integer;
     function WantsPosition: Boolean;
@@ -1878,6 +1882,54 @@ begin
   Gtk4Connect(FWindow, 'notify::is-active', @WindowActiveNotify, Self);
 end;
 
+{$IFDEF MSWINDOWS}
+function WindowFrameHitTest(AData: Pointer; AX, AY: LongInt): LongInt;
+var
+  LMessage: TLMNCHitTest;
+  LPoint: TPoint;
+  LWindow: TGtk4Window;
+begin
+  Result := 0;
+  LWindow := TGtk4Window(AData);
+  if not Gtk4IsHandle(PtrUInt(LWindow)) then
+    Exit;
+  try
+    LPoint := LWindow.FLCLObject.ClientToScreen(Point(AX div Gtk4WinPrimaryScale, AY div Gtk4WinPrimaryScale));
+    FillChar(LMessage, SizeOf(LMessage), 0);
+    LMessage.Msg := LM_NCHITTEST;
+    LMessage.XPos := LPoint.X;
+    LMessage.YPos := LPoint.Y;
+    LWindow.DeliverMessage(LMessage);
+    Result := LMessage.Result;
+  except
+    Result := 0;
+  end;
+end;
+
+procedure TGtk4Window.InstallWinFrame;
+var
+  LHandle: PtrUInt;
+  LSurface: PGdkSurface;
+begin
+  gtk_widget_realize(PGtkWidget(FWindow));
+  LSurface := gtk_native_get_surface(PGtkNative(FWindow));
+  if LSurface = nil then
+    Exit;
+  LHandle := Gtk4WinSurfaceHandle(LSurface);
+  Gtk4WinSetIcon(LHandle);
+  Gtk4WinApplyDark(LHandle);
+  if not Gtk4FrameSystem then
+    Exit;
+  if Gtk4FrameOf(FWindow) = gfmCustom then
+  begin
+    FFrameHandle := LHandle;
+    Gtk4WinFrameInstall(LHandle, @WindowFrameHitTest, Self);
+  end
+  else if FLCLObject is TCustomForm then
+    Gtk4WinRound(LHandle, FLCLObject is THintWindow);
+end;
+{$ENDIF}
+
 function TGtk4Window.NativeWidget: PGtkWidget;
 begin
   Result := PGtkWidget(FWindow);
@@ -1905,6 +1957,9 @@ begin
     g_source_remove(FPlaceTimer);
     FPlaceTimer := 0;
   end;
+  {$IFDEF MSWINDOWS}
+  Gtk4WinFrameRemove(FFrameHandle);
+  {$ENDIF}
   LWindow := FWindow;
   FWindow := nil;
   if LWindow <> nil then
@@ -2262,6 +2317,10 @@ begin
   begin
     LMapped := gtk_widget_get_mapped(PGtkWidget(FWindow)) <> 0;
     gtk_widget_set_visible(FWidget, 1);
+    {$IFDEF MSWINDOWS}
+    if not LMapped then
+      InstallWinFrame;
+    {$ENDIF}
     gtk_window_present(FWindow);
     Gtk4StatsWatchClock(gtk_widget_get_frame_clock(PGtkWidget(FWindow)));
     if X11Ready and (FPlaceTimer = 0) and not LMapped then
@@ -2410,7 +2469,11 @@ begin
   {$IFDEF MSWINDOWS}
   gtk_widget_realize(PGtkWidget(FPopover));
   if gtk_native_get_surface(PGtkNative(FPopover)) <> nil then
+  begin
     Gtk4WinNoActivate(Gtk4WinSurfaceHandle(gtk_native_get_surface(PGtkNative(FPopover))));
+    if not Gtk4TranslucentSurfaces then
+      Gtk4WinRound(Gtk4WinSurfaceHandle(gtk_native_get_surface(PGtkNative(FPopover))), True);
+  end;
   {$ENDIF}
   gtk_widget_set_visible(PGtkWidget(FPopover), 1);
   gtk_popover_present(FPopover);

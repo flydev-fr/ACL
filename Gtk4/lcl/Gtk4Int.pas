@@ -396,7 +396,7 @@ var
   LLibrary: TLibHandle;
 begin
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
-  {$IFDEF MSWINDOWS}Gtk4WinBeforeInit(Gtk4FrameCurrent = gfmNative);{$ENDIF}
+  {$IFDEF MSWINDOWS}Gtk4WinBeforeInit((Gtk4FrameCurrent = gfmNative) or Gtk4FrameSystem);{$ENDIF}
   g_set_prgname(PAnsiChar(AnsiString(ChangeFileExt(ExtractFileName(ParamStr(0)), ''))));
   g_setenv('GSK_RENDERER', 'cairo', 0);
   if gtk_init_check() = 0 then
