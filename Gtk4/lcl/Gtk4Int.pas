@@ -1735,7 +1735,8 @@ end;
 
 function TGtk4WidgetSet.IsWindowEnabled(handle: HWND): boolean;
 begin
-  Result := (WidgetOf(handle) <> nil) and (gtk_widget_is_sensitive(WidgetOf(handle).Widget) <> 0);
+  Result := (WidgetOf(handle) <> nil) and (gtk_widget_is_sensitive(WidgetOf(handle).Widget) <> 0) and
+    not ((WidgetOf(handle).TopLevel <> nil) and WidgetOf(handle).TopLevel.Disabled);
 end;
 
 function TGtk4WidgetSet.IsWindowVisible(handle: HWND): boolean;

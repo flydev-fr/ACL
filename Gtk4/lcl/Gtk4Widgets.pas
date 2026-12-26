@@ -55,7 +55,7 @@ type
     procedure SetBounds(const ARect: TRect); virtual;
     procedure SetChildOrder(AChild: TGtk4Widget; AOnTop: Boolean);
     procedure SetCursor(ACursor: PGdkCursor);
-    procedure SetEnabled(AValue: Boolean);
+    procedure SetEnabled(AValue: Boolean); virtual;
     procedure SetParent(AParent: TGtk4Widget);
     procedure SetVisible(AValue: Boolean); virtual;
     function TopLevel: TGtk4Window;
@@ -78,6 +78,7 @@ type
     FIconBig: PtrUInt;
     FIconSmall: PtrUInt;
     FWinAlpha: Byte;
+    FDisabled: Boolean;
     FMinSize: TSize;
     FMoveTime: Int64;
     FNormalSize: TSize;
@@ -103,6 +104,7 @@ type
     constructor Create(ALCLObject: TWinControl; const AParams: TCreateParams); override;
     destructor Destroy; override;
     procedure ActiveChanged;
+    procedure SetEnabled(AValue: Boolean); override;
     procedure Activate; virtual;
     function ClampRetry: Boolean;
     function NativeWidget: PGtkWidget; virtual;
@@ -119,6 +121,7 @@ type
     procedure SetVisible(AValue: Boolean); override;
     property Focus: TGtk4Widget read FFocus;
     property Position: TPoint read FPosition;
+    property Disabled: Boolean read FDisabled;
     property Window: PGtkWindow read FWindow;
   end;
 
@@ -993,12 +996,12 @@ begin
           FLastSync := g_get_monotonic_time;
         end;
         if Gtk4IsHandle(PtrUInt(AWindow)) then
-          Result := HandleMouse(AWindow, AEvent, LType);
+          Result := AWindow.FDisabled or HandleMouse(AWindow, AEvent, LType);
       end;
     GDK_KEY_PRESS:
-      Result := HandleKey(AWindow, AEvent, True);
+      Result := AWindow.FDisabled or HandleKey(AWindow, AEvent, True);
     GDK_KEY_RELEASE:
-      Result := HandleKey(AWindow, AEvent, False);
+      Result := AWindow.FDisabled or HandleKey(AWindow, AEvent, False);
   else
     Result := False;
   end;
@@ -1999,6 +2002,11 @@ end;
 procedure TGtk4Widget.SetCursor(ACursor: PGdkCursor);
 begin
   gtk_widget_set_cursor(FWidget, ACursor);
+end;
+
+procedure TGtk4Window.SetEnabled(AValue: Boolean);
+begin
+  FDisabled := not AValue;
 end;
 
 procedure TGtk4Widget.SetEnabled(AValue: Boolean);
