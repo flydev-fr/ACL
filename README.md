@@ -30,6 +30,7 @@ It sits on top of branch `integration`, which adds to the upstream library:
 + a chat view, a prompt input and a model picker (`ACL.UI.Controls.ChatView`, `ACL.UI.Controls.ChatControls`);
 + a flow diagram with a node palette, for agent orchestration (`ACL.UI.Controls.FlowDiagram`, `ACL.UI.Controls.FlowPalette`);
 + a shader view: an animated fragment shader behind other controls (`ACL.UI.Controls.ShaderView`, see below);
++ a header bar: controls in the title bar of the window, beside GTK's window buttons on GTK 4 (`ACL.UI.Controls.HeaderBar`, see the window frame below);
 + a demo application that uses every registered component (`Demo/`);
 + usage notes for people and coding agents (`USAGE.md`, `.claude/skills/`).
 
@@ -85,7 +86,7 @@ Each LCL control with a handle is one GTK widget that paints itself with Cairo a
 Which renderer is used:
 
 + Linux: Cairo, unless `GSK_RENDERER` is set. Under WSLg OpenGL is software (llvmpipe) and 10 to 25 times dearer than Cairo. The widget set does not detect a real GPU: set `GSK_RENDERER=gl` or `vulkan` to try one.
-+ Windows: Vulkan with the system frame and with the custom caption, Cairo with the header bar and with the GTK look of the custom caption (`Gtk4FrameLook := gflGtk`, see the window frame below). `GSK_RENDERER=cairo` (or `gl`), or `Gtk4WinGpuRenderer := False` before `Application.Initialize`, changes that. The widget set also sets `GDK_WIN32_FORCE_DCOMP=1`, without which the MSYS2 build of GTK 4.22.4 refuses OpenGL and Vulkan. A remote desktop session keeps Cairo.
++ Windows: Vulkan with the system frame, with the custom caption and with the header bar; Cairo when GTK draws the frame itself (`Gtk4FrameLook := gflGtk`, see the window frame below). `GSK_RENDERER=cairo` (or `gl`), or `Gtk4WinGpuRenderer := False` before `Application.Initialize`, changes that. The widget set also sets `GDK_WIN32_FORCE_DCOMP=1`, without which the MSYS2 build of GTK 4.22.4 refuses OpenGL and Vulkan. A remote desktop session keeps Cairo.
 
 `LCLGTK4_STATS=1` prints counters and times on the error output every second, and totals at the end. A Windows program without a console (the demo) writes them only when its error output is a file or a pipe.
 
@@ -212,9 +213,9 @@ uses Gtk4Frame;
   Gtk4FrameMode := gfmCustom;   // gfmNative (default), gfmHeaderBar, gfmCustom
 ```
 
-or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom|custom-gtk`, which wins over the program.
+or with the environment variable `LCLGTK4_FRAME=native|headerbar|headerbar-gtk|custom|custom-gtk`, which wins over the program. `LCLGTK4_FRAME_LOOK=system|gtk` sets the look alone.
 
-+ `gfmHeaderBar`: a `GtkHeaderBar` with the buttons of GTK. The form keeps the client size the LCL asked for; the bar is added above it. For any LCL program.
++ `gfmHeaderBar`: a `GtkHeaderBar` with the buttons of GTK. The form keeps the client size the LCL asked for; the bar is added above it. For any LCL program. LCL controls can be put in the bar, see the header bar below.
 + `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. On Linux GTK draws the shadow and resizes the window from the shadow around it, as GNOME applications do; the top edge of the caption also resizes.
 + On Windows `gfmCustom` has two looks, chosen with `Gtk4FrameLook` before `Application.Initialize`. `gflSystem` (default) is for speed and uses no GTK decoration at all: the window is opaque and undecorated, Windows 11 rounds its corners and draws its shadow and thin border (`DWMWA_WINDOW_CORNER_PREFERENCE`; on Windows 10 the window stays square), and the window resizes from the inner 4 pixels of every edge, the corners over the caption buttons included. The border is the one Windows draws by default. `Gtk4FrameBorderColor` (or `LCLGTK4_FRAME_BORDER=system|window|RRGGBB`) changes it: a colour for every window, or `Gtk4FrameBorderWindow` to let each window ask for its own, which for an ACL form is the skin (`ColorBorder1` when active, `ColorBorder2` when not). Maximised, the window fills the work area with square corners and no border. Floating dock panels and popups are rounded the same way. This works with Vulkan.
 + `Gtk4FrameLook := gflGtk` (or `LCLGTK4_FRAME=custom-gtk`) is for the look of a GNOME window: GTK draws the frame itself on a transparent window, as an `AdwApplicationWindow` does, with the values of libadwaita 1.x: corners of 15 px, a soft shadow of 14 px with no offset, a lighter one when the window is not active, a thin light line inside the edge, the same in light and dark. The caption is still painted by ACL. GTK on Windows cannot show a transparent window with OpenGL or Vulkan, so this look runs on Cairo. What it costs on the demo, window maximised on 3440x1440 at 125 %, same scripted input (time GTK spends on one frame, then processor seconds for the step):
@@ -233,8 +234,35 @@ or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom|custom-g
 + The icon of the form, or else of the application (`Icon` properties, or a `MAINICON` resource, which the LCL loads into `Application.Icon`), is shown in the caption, the taskbar and Alt+Tab, also when it is assigned while the program runs. The demo has one (`Demo/ACLDemo.ico`, linked as `MAINICON`); without an icon GTK shows its own.
 + For the GTK-drawn frames, the radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` (15) before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
 + libadwaita is loaded when it is found (`adw_init`, which brings its style sheet, and its colour scheme set from ACL's dark mode) and skipped when it is not. `LCLGTK4_ADWAITA=0` skips it. The frame is the same either way, since the widget set gives the same values itself; libadwaita matters only to GTK's own widgets (the header bar, the alert dialog).
-+ A header bar that holds LCL controls (tabs, badges, menu buttons beside GTK's window buttons, as in a libadwaita application) is not done. `gfmHeaderBar` shows a `GtkHeaderBar` with a title only. An LCL control is a GTK widget, so `gtk_header_bar_pack_start` would take it and lay it out from the size it reports, but three things of the widget set assume that every control sits inside the content widget: the control under the pointer is looked up in the content only, the position of a control in its window is the sum of the LCL bounds of its parents (mouse coordinates, popups and hints are placed from it), and a control gets its place from the LCL, not from GTK. A control in the header bar needs the reverse for each: looked up from the window, placed by GTK with its bounds reported back to the LCL, and its origin asked from GTK. That is some 200 to 300 lines in `Gtk4Widgets.pas` and a small unit to pack a control at the start, the end or as the title, and it keeps the Cairo renderer on Windows.
 
 On Windows choose the mode before `Application.Initialize` (or with the variable): the renderer is chosen there.
+
+### Header bar with controls
+
+With `gfmHeaderBar` the title bar is a real `GtkHeaderBar`, and LCL controls sit in it beside GTK's window buttons: a search box at the start, the page switcher in the centre, a badge and buttons at the end, and the content of the form right under it, with no caption row and no menu row. An ACL program writes one line per control:
+
+```pascal
+uses ACL.UI.Controls.HeaderBar;
+
+  Bar := TACLHeaderBar.Create(Self);
+  Bar.Parent := Self;                  // the form
+  Bar.Add(SearchEdit, hbpStart);
+  Bar.Add(Switcher, hbpCenter);        // a TACLTabControl, sized with MeasureTabs
+  Bar.Add(LiveBadge, hbpEnd);          // a TACLBadge: a label on a rounded colour
+  Bar.Add(MenuButton, hbpEnd);         // a TACLButton with Kind sbkDropDown and a DropDownMenu
+```
+
++ `Add` puts the control after the ones already at that place. A control keeps the width and height the program gave it; `Bar.Changed` lays the bar out again after the program changed them. `Spacing` is the gap between two controls.
++ Where there is no GTK header bar (Delphi, GTK 2, the other frame modes of GTK 4) the same code gives a row at the top of the form, under the caption of the window: start at the left, end at the right, the centre in the middle. `InTitleBar` tells which of the two it is.
++ When the window is too narrow for the centre, its last control is made narrower (a tab control then shows its "more" button); start and end keep their size and set the smallest width of the window.
++ The bar takes the colour of the form, so it follows the skin and dark mode, and the scale: the controls are scaled with the form and the bar grows with them. GTK's window buttons keep the size GTK gives them.
++ An empty part of the bar moves the window, a double click maximises and restores it, a right click opens the window menu: GTK does all three. Hints, popup menus and drop-downs of a control in the bar open at the control.
++ Two looks on Windows, as for `gfmCustom`. `gflSystem` (default): the bar is an ordinary widget at the top of an undecorated opaque window, Windows 11 rounds the corners and draws the shadow, the window resizes from the inner 6 pixels of its edges, and the renderer is Vulkan. `gflGtk` (`LCLGTK4_FRAME=headerbar-gtk`): the bar is GTK's title bar and GTK draws the corners and the shadow, on Cairo. On Linux it is GTK's title bar. Time GTK spends on one frame while the pointer runs over the tabs, then over the rows of the list, 1375x953 window at 125 %: default layout 0.9 and 0.8 ms, header bar with the system look 0.4 and 0.9 ms, header bar with the GTK look 3.1 and 2.6 ms.
++ libadwaita changes only the look of GTK's window buttons and the height of the bar (53 px with it, 40 px without at 125 %). `AdwHeaderBar` is not used: the bar is flat and merged with the content because it has the colour of the form.
++ In this mode every form with a border has the header bar, with its caption as the title when nothing is put in the centre.
+
+For a program without ACL the widget set has the same three places: `Gtk4HandleOf(Control).HostInFrame(gfpStart | gfpTitle | gfpEnd)` once the handle of a control whose parent is the form exists (`Gtk4Widgets`, `Gtk4WSControls`), and `Unhost`. A hosted control is a child of the GTK header bar and still a child of the form for the LCL. GTK asks it for its size (the one the LCL last set) and gives it its place; the widget set writes that place back to the LCL as bounds relative to the client area, so `Top` is negative, and everything placed from the origin of a control (mouse coordinates, hints, popups) is right. `Gtk4FrameSetCss` styles the bar (`window.lcl-frame-bar headerbar { ... }`).
+
+The demo has this layout: View > Header bar layout (kept in `ACLDemo.ini`, used at the next start), or `ACLDEMO_HEADERBAR=1` (`0` forces the default layout).
 
 The demo chooses `gfmCustom` itself when built for Windows with GTK 4. For other programs the default stays the system frame: in the custom mode a plain LCL form has no caption at all, the mode relies on ACL's styled form, which upstream marks as experimental, and under WSLg on X11 GTK reports no compositing, so the frame is square and has no shadow there.
