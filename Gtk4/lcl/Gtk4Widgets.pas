@@ -6,22 +6,33 @@ interface
 
 uses
   Classes, SysUtils, Types, Math, dynlibs, LCLType, LMessages, LCLProc, Controls, Forms, Graphics, LCLMessageGlue,
-  LazUTF8, gtk4, Gtk4Platform, Gtk4Frame, Gtk4Proc, Gtk4Objects;
+  LazUTF8, gtk4, Gtk4Platform, Gtk4Frame, Gtk4Proc, Gtk4Stats, Gtk4Objects;
 
 type
   TGtk4Window = class;
 
+  TGtk4Tile = record
+    Node: PGskRenderNode;
+    Surface: Pcairo_surface_t;
+  end;
+
   TGtk4Widget = class
   private
     FBounds: TRect;
+    FDamage: Pcairo_region_t;
     FLCLObject: TWinControl;
     FNeedsPaint: Boolean;
+    FPaintDamage: Pcairo_region_t;
     FPaintNode: PGskRenderNode;
     FPaintSize: TSize;
     FParent: TGtk4Widget;
+    FTiles: array of TGtk4Tile;
+    FTileScale: Integer;
     FWidget: PGtkWidget;
     procedure DropPaintNode;
+    procedure DropTiles;
     procedure Hidden;
+    procedure PaintTiles(AWidth, AHeight, AScale: Integer; ADamage: Pcairo_region_t);
   protected
     procedure Allocated(AWidth, AHeight: Integer); virtual;
     procedure CreateWidget;
@@ -33,7 +44,7 @@ type
     destructor Destroy; override;
     function ClientSize: TSize;
     function DeliverMessage(var AMessage): LRESULT;
-    procedure Invalidate;
+    procedure Invalidate(ARect: PRect = nil);
     function OffsetInTopLevel: TPoint;
     function ScreenOrigin: TPoint;
     procedure SetBounds(const ARect: TRect); virtual;
@@ -162,6 +173,9 @@ var
   FEventHooks: array of TGtk4EventHook;
   FHandles: TFPList;
   FHiddenCheck: Cardinal;
+  FLastSync: Int64;
+  FSnapshotDepth: Integer;
+  FTileBaseKey: cairo_user_data_key_t;
   FX11Display: Pointer;
   FX11Root: PtrUInt;
   FX11State: Integer;
@@ -293,7 +307,12 @@ procedure LCLWidgetSnapshot(AWidget: PGtkWidget; ASnapshot: PGtkSnapshot); cdecl
 var
   LChild: PGtkWidget;
   LHandle: TGtk4Widget;
+  LStart: Int64;
 begin
+  LStart := 0;
+  if FSnapshotDepth = 0 then
+    LStart := Gtk4Tick;
+  Inc(FSnapshotDepth);
   LHandle := PGtk4LCLWidget(AWidget)^.Handle;
   if LHandle <> nil then
     try
@@ -308,6 +327,9 @@ begin
       gtk_widget_snapshot_child(AWidget, LChild, ASnapshot);
     LChild := gtk_widget_get_next_sibling(LChild);
   end;
+  Dec(FSnapshotDepth);
+  if FSnapshotDepth = 0 then
+    Gtk4Tock(gkSnapshot, LStart);
 end;
 
 procedure LCLWidgetDispose(AObject: PGObject); cdecl;
@@ -750,6 +772,8 @@ begin
   if (AType = GDK_MOTION_NOTIFY) and ((Gtk4MouseDown <> nil) or (Gtk4Capture <> nil)) and
     (Gtk4PointerWindow = AWindow) and (Gtk4PointerPos.X = LPoint.X) and (Gtk4PointerPos.Y = LPoint.Y) then
     Exit(True);
+  if AType = GDK_MOTION_NOTIFY then
+    Gtk4Count(gcMotionOut);
   Result := True;
   Gtk4PointerWindow := AWindow;
   Gtk4PointerPos := LPoint;
@@ -904,7 +928,11 @@ begin
   case LType of
     GDK_MOTION_NOTIFY, GDK_BUTTON_PRESS, GDK_BUTTON_RELEASE, GDK_SCROLL:
       begin
-        SyncWindowPositions;
+        if (LType <> GDK_MOTION_NOTIFY) or (g_get_monotonic_time - FLastSync > 100000) then
+        begin
+          SyncWindowPositions;
+          FLastSync := g_get_monotonic_time;
+        end;
         if Gtk4IsHandle(PtrUInt(AWindow)) then
           Result := HandleMouse(AWindow, AEvent, LType);
       end;
@@ -918,14 +946,21 @@ begin
 end;
 
 function WindowEvent(AController: PGtkEventController; AEvent: PGdkEvent; AData: gpointer): gboolean; cdecl;
+var
+  LStart: Int64;
 begin
   Result := 0;
+  LStart := Gtk4Tick;
+  Gtk4Count(gcEvents);
+  if gdk_event_get_event_type(AEvent) = GDK_MOTION_NOTIFY then
+    Gtk4Count(gcMotionIn);
   try
     if Gtk4ProcessEvent(TGtk4Window(AData), AEvent) then
       Result := 1;
   except
     Gtk4HandleException;
   end;
+  Gtk4Tock(gkEvent, LStart);
 end;
 
 procedure WindowPointerLeave(AController: PGtkEventController; AData: gpointer); cdecl;
@@ -1103,6 +1138,7 @@ var
   LPass: Boolean;
   LWindow: TGtk4Window;
 begin
+  Gtk4Count(gcCaptures);
   Result := cairo_image_surface_create(CAIRO_FORMAT_RGB24, Max(1, ARect.Right - ARect.Left), Max(1, ARect.Bottom - ARect.Top));
   if FHandles = nil then
     Exit;
@@ -1173,6 +1209,9 @@ begin
     g_object_unref(FWidget);
     FWidget := nil;
   end;
+  DropTiles;
+  if FDamage <> nil then
+    cairo_region_destroy(FDamage);
   inherited Destroy;
 end;
 
@@ -1192,6 +1231,152 @@ begin
     gsk_render_node_unref(FPaintNode);
     FPaintNode := nil;
   end;
+end;
+
+procedure TileBaseRelease(AData: Pointer); cdecl;
+begin
+  cairo_surface_destroy(Pcairo_surface_t(AData));
+end;
+
+procedure TGtk4Widget.DropTiles;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FTiles) do
+  begin
+    if FTiles[I].Node <> nil then
+      gsk_render_node_unref(FTiles[I].Node);
+    if FTiles[I].Surface <> nil then
+      cairo_surface_destroy(FTiles[I].Surface);
+  end;
+  FTiles := nil;
+end;
+
+procedure TGtk4Widget.PaintTiles(AWidth, AHeight, AScale: Integer; ADamage: Pcairo_region_t);
+const
+  TileHeight = 128;
+  TileWidth = 256;
+var
+  I: Integer;
+  J: Integer;
+  LBase: Pcairo_surface_t;
+  LBox: cairo_rectangle_int_t;
+  LCairo: Pcairo_t;
+  LCols: Integer;
+  LCount: Integer;
+  LNew: Pcairo_surface_t;
+  LNodes: array of PGskRenderNode;
+  LRect: cairo_rectangle_int_t;
+  LSnapshot: PGtkSnapshot;
+  LStride: Integer;
+  LTile: cairo_rectangle_int_t;
+  LTileRect: graphene_rect_t;
+
+  procedure TileBounds(AIndex: Integer);
+  begin
+    LTile.x := (AIndex mod LCols) * TileWidth;
+    LTile.y := (AIndex div LCols) * TileHeight;
+    LTile.width := Min(TileWidth, AWidth - LTile.x);
+    LTile.height := Min(TileHeight, AHeight - LTile.y);
+  end;
+
+begin
+  LCols := (AWidth + TileWidth - 1) div TileWidth;
+  LCount := LCols * ((AHeight + TileHeight - 1) div TileHeight);
+  if (ADamage = nil) or (Length(FTiles) <> LCount) then
+  begin
+    DropTiles;
+    SetLength(FTiles, LCount);
+    LBase := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, AWidth * AScale, AHeight * AScale);
+    cairo_surface_set_device_scale(LBase, AScale, AScale);
+    LCairo := cairo_create(LBase);
+    try
+      FPaintDamage := nil;
+      Paint(LCairo, AWidth, AHeight);
+    finally
+      cairo_destroy(LCairo);
+    end;
+    cairo_surface_flush(LBase);
+    LStride := cairo_image_surface_get_stride(LBase);
+    for I := 0 to LCount - 1 do
+    begin
+      TileBounds(I);
+      FTiles[I].Node := nil;
+      FTiles[I].Surface := cairo_image_surface_create_for_data(
+        cairo_image_surface_get_data(LBase) + PtrInt(LStride) * LTile.y * AScale + PtrInt(LTile.x) * AScale * 4,
+        CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale, LStride);
+      cairo_surface_set_device_scale(FTiles[I].Surface, AScale, AScale);
+      cairo_surface_set_user_data(FTiles[I].Surface, @FTileBaseKey, cairo_surface_reference(LBase), @TileBaseRelease);
+    end;
+    cairo_surface_destroy(LBase);
+  end
+  else
+  begin
+    cairo_region_get_extents(ADamage, @LBox);
+    LBase := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LBox.width * AScale, LBox.height * AScale);
+    cairo_surface_set_device_scale(LBase, AScale, AScale);
+    cairo_surface_set_device_offset(LBase, -LBox.x * AScale, -LBox.y * AScale);
+    LCairo := cairo_create(LBase);
+    try
+      FPaintDamage := ADamage;
+      Paint(LCairo, AWidth, AHeight);
+    finally
+      FPaintDamage := nil;
+      cairo_destroy(LCairo);
+    end;
+    cairo_surface_flush(LBase);
+    for I := 0 to LCount - 1 do
+    begin
+      TileBounds(I);
+      if cairo_region_contains_rectangle(ADamage, @LTile) = CAIRO_REGION_OVERLAP_OUT then
+        Continue;
+      LNew := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale);
+      cairo_surface_set_device_scale(LNew, AScale, AScale);
+      LCairo := cairo_create(LNew);
+      cairo_set_operator(LCairo, CAIRO_OPERATOR_SOURCE);
+      cairo_set_source_surface(LCairo, FTiles[I].Surface, 0, 0);
+      cairo_paint(LCairo);
+      for J := 0 to cairo_region_num_rectangles(ADamage) - 1 do
+      begin
+        cairo_region_get_rectangle(ADamage, J, @LRect);
+        cairo_rectangle(LCairo, LRect.x - LTile.x, LRect.y - LTile.y, LRect.width, LRect.height);
+      end;
+      cairo_clip(LCairo);
+      cairo_set_source_surface(LCairo, LBase, -LTile.x, -LTile.y);
+      cairo_paint(LCairo);
+      cairo_destroy(LCairo);
+      if FTiles[I].Node <> nil then
+        gsk_render_node_unref(FTiles[I].Node);
+      cairo_surface_destroy(FTiles[I].Surface);
+      FTiles[I].Node := nil;
+      FTiles[I].Surface := LNew;
+    end;
+    cairo_surface_destroy(LBase);
+  end;
+  SetLength(LNodes, LCount);
+  for I := 0 to LCount - 1 do
+  begin
+    if FTiles[I].Node = nil then
+    begin
+      Gtk4Count(gcTiles);
+      TileBounds(I);
+      LTileRect.origin.x := LTile.x;
+      LTileRect.origin.y := LTile.y;
+      LTileRect.size.width := LTile.width;
+      LTileRect.size.height := LTile.height;
+      LSnapshot := gtk_snapshot_new;
+      LCairo := gtk_snapshot_append_cairo(LSnapshot, @LTileRect);
+      cairo_set_operator(LCairo, CAIRO_OPERATOR_SOURCE);
+      cairo_set_source_surface(LCairo, FTiles[I].Surface, LTile.x, LTile.y);
+      cairo_paint(LCairo);
+      cairo_destroy(LCairo);
+      FTiles[I].Node := gtk_snapshot_free_to_node(LSnapshot);
+    end;
+    LNodes[I] := FTiles[I].Node;
+  end;
+  DropPaintNode;
+  if LCount > 0 then
+    FPaintNode := gsk_container_node_new(@LNodes[0], LCount);
 end;
 
 procedure TGtk4Widget.Allocated(AWidth, AHeight: Integer);
@@ -1218,9 +1403,31 @@ begin
   Result := LCLMessageGlue.DeliverMessage(FLCLObject, AMessage);
 end;
 
-procedure TGtk4Widget.Invalidate;
+procedure TGtk4Widget.Invalidate(ARect: PRect);
+var
+  LRect: TRect;
+  LRegionRect: cairo_rectangle_int_t;
 begin
-  FNeedsPaint := True;
+  Gtk4Count(gcInvalidates);
+  if ARect = nil then
+    FNeedsPaint := True
+  else if not FNeedsPaint then
+  begin
+    if not Types.IntersectRect(LRect, ARect^, Rect(0, 0, FBounds.Right - FBounds.Left, FBounds.Bottom - FBounds.Top)) then
+      Exit;
+    if (LRect.Left = 0) and (LRect.Top = 0) and (LRect.Right = FBounds.Right - FBounds.Left) and
+      (LRect.Bottom = FBounds.Bottom - FBounds.Top) then
+      FNeedsPaint := True
+    else
+    begin
+      Gtk4Count(gcPartial);
+      LRegionRect := Gtk4RegionRect(LRect);
+      if FDamage = nil then
+        FDamage := cairo_region_create_rectangle(@LRegionRect)
+      else
+        cairo_region_union_rectangle(FDamage, @LRegionRect);
+    end;
+  end;
   if FWidget <> nil then
     gtk_widget_queue_draw(FWidget);
 end;
@@ -1258,11 +1465,22 @@ var
   LContext: TGtk4DeviceContext;
   LErase: TLMEraseBkgnd;
   LPaint: TLMPaint;
+  LStart: Int64;
   LStruct: TPaintStruct;
 begin
+  Gtk4Count(gcPaints);
+  LStart := Gtk4Tick;
   LContext := TGtk4DeviceContext.Create(ACairo, FWidget, AWidth, AHeight);
   try
     LContext.Owner := Self;
+    FillChar(LStruct, SizeOf(LStruct), 0);
+    LStruct.rcPaint := Rect(0, 0, AWidth, AHeight);
+    if FPaintDamage <> nil then
+    begin
+      LContext.SetPaintClip(FPaintDamage);
+      LContext.GetClipBox(LStruct.rcPaint);
+    end;
+    Gtk4Count(gcPixels, Int64(LStruct.rcPaint.Right - LStruct.rcPaint.Left) * (LStruct.rcPaint.Bottom - LStruct.rcPaint.Top));
     FillChar(LErase, SizeOf(LErase), 0);
     LErase.Msg := LM_ERASEBKGND;
     LErase.DC := HDC(LContext);
@@ -1272,9 +1490,7 @@ begin
       if Gtk4IsGdiObject(LBrush) and (TObject(LBrush) is TGtk4Brush) then
         LContext.FillRect(Rect(0, 0, AWidth, AHeight), TGtk4Brush(LBrush));
     end;
-    FillChar(LStruct, SizeOf(LStruct), 0);
     LStruct.hdc := HDC(LContext);
-    LStruct.rcPaint := Rect(0, 0, AWidth, AHeight);
     FillChar(LPaint, SizeOf(LPaint), 0);
     LPaint.Msg := LM_PAINT;
     LPaint.DC := HDC(LContext);
@@ -1282,6 +1498,7 @@ begin
     DeliverMessage(LPaint);
   finally
     LContext.Free;
+    Gtk4Tock(gkHandler, LStart);
   end;
 end;
 
@@ -1289,7 +1506,10 @@ procedure TGtk4Widget.Snapshot(ASnapshot: PGtkSnapshot);
 var
   LCairo: Pcairo_t;
   LHeight: Integer;
+  LExtents: cairo_rectangle_int_t;
+  LFull: Boolean;
   LRect: graphene_rect_t;
+  LScale: Integer;
   LSnapshot: PGtkSnapshot;
   LWidth: Integer;
 begin
@@ -1297,7 +1517,34 @@ begin
   LHeight := gtk_widget_get_height(FWidget);
   if (LWidth <= 0) or (LHeight <= 0) then
     Exit;
-  if FNeedsPaint or (FPaintNode = nil) or (FPaintSize.cx <> LWidth) or (FPaintSize.cy <> LHeight) then
+  LScale := Max(1, gtk_widget_get_scale_factor(FWidget));
+  LFull := FNeedsPaint or (FPaintNode = nil) or (FPaintSize.cx <> LWidth) or (FPaintSize.cy <> LHeight) or
+    ((FTiles <> nil) and (FTileScale <> LScale));
+  if LFull then
+    DropTiles
+  else if FDamage <> nil then
+  begin
+    if FTiles = nil then
+    begin
+      FTileScale := LScale;
+      PaintTiles(LWidth, LHeight, LScale, nil);
+    end
+    else
+    begin
+      if cairo_region_num_rectangles(FDamage) > 16 then
+      begin
+        cairo_region_get_extents(FDamage, @LExtents);
+        cairo_region_union_rectangle(FDamage, @LExtents);
+      end;
+      PaintTiles(LWidth, LHeight, LScale, FDamage);
+    end;
+  end;
+  if FDamage <> nil then
+  begin
+    cairo_region_destroy(FDamage);
+    FDamage := nil;
+  end;
+  if LFull then
   begin
     DropPaintNode;
     FNeedsPaint := False;
@@ -1860,6 +2107,7 @@ begin
     LMapped := gtk_widget_get_mapped(PGtkWidget(FWindow)) <> 0;
     gtk_widget_set_visible(FWidget, 1);
     gtk_window_present(FWindow);
+    Gtk4StatsWatchClock(gtk_widget_get_frame_clock(PGtkWidget(FWindow)));
     if X11Ready and (FPlaceTimer = 0) and not LMapped then
     begin
       FPlaceTicks := 0;

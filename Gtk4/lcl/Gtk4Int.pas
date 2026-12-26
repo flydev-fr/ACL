@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, Types, Math, dynlibs,
   InterfaceBase, LCLType, LCLProc, LMessages, LCLPlatformDef, LCLMessageGlue, Controls, Forms, Graphics, GraphType,
-  gtk4, Gtk4Platform, Gtk4Proc, Gtk4Objects, Gtk4Widgets;
+  gtk4, Gtk4Platform, Gtk4Proc, Gtk4Stats, Gtk4Objects, Gtk4Widgets;
 
 type
   TGtk4Timer = class
@@ -280,16 +280,20 @@ end;
 
 function TimerCallback(AData: gpointer): gboolean; cdecl;
 var
+  LStart: Int64;
   LTimer: TGtk4Timer;
 begin
   Result := 1;
   LTimer := TGtk4Timer(AData);
+  Gtk4Count(gcTimers);
+  LStart := Gtk4Tick;
   try
     if (Gtk4WidgetSet <> nil) and (Gtk4WidgetSet.FTimers.IndexOf(LTimer) >= 0) and Assigned(LTimer.Proc) then
       LTimer.Proc();
   except
     Gtk4HandleException;
   end;
+  Gtk4Tock(gkTimer, LStart);
 end;
 
 function PostedMessageCallback(AData: gpointer): gboolean; cdecl;
@@ -392,6 +396,7 @@ begin
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
   {$IFDEF MSWINDOWS}Gtk4WinBeforeInit;{$ENDIF}
   g_set_prgname(PAnsiChar(AnsiString(ChangeFileExt(ExtractFileName(ParamStr(0)), ''))));
+  g_setenv('GSK_RENDERER', 'cairo', 0);
   if gtk_init_check() = 0 then
     raise EInterfaceCritical.Create('GTK 4 could not open a display');
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
@@ -399,6 +404,7 @@ begin
   if not Gtk4WinFixedLogicalDpi then
     Gtk4LogicalDpi := Gtk4WinLogicalDpi;
   {$ENDIF}
+  Gtk4StatsStart;
   ScreenInfo.PixelsPerInchX := Gtk4LogicalDpi;
   ScreenInfo.PixelsPerInchY := Gtk4LogicalDpi;
   ScreenInfo.ColorDepth := 32;
@@ -1675,12 +1681,28 @@ begin
   LWidget := WidgetOf(aHandle);
   Result := LWidget <> nil;
   if Result then
-    LWidget.Invalidate;
+    LWidget.Invalidate(ARect);
 end;
 
 function TGtk4WidgetSet.InvalidateRgn(Handle: HWND; Rgn: HRGN; Erase: Boolean): Boolean;
+var
+  I: Integer;
+  LRect: TRect;
+  LRegion: TGtk4Region;
+  LRegionRect: cairo_rectangle_int_t;
+  LWidget: TGtk4Widget;
 begin
-  Result := InvalidateRect(Handle, nil, Erase);
+  LRegion := RegionOf(Rgn);
+  LWidget := WidgetOf(Handle);
+  if (LRegion = nil) or (LWidget = nil) or (cairo_region_num_rectangles(LRegion.Region) > 16) then
+    Exit(InvalidateRect(Handle, nil, Erase));
+  Result := True;
+  for I := 0 to cairo_region_num_rectangles(LRegion.Region) - 1 do
+  begin
+    cairo_region_get_rectangle(LRegion.Region, I, @LRegionRect);
+    LRect := Rect(LRegionRect.x, LRegionRect.y, LRegionRect.x + LRegionRect.width, LRegionRect.y + LRegionRect.height);
+    LWidget.Invalidate(@LRect);
+  end;
 end;
 
 function TGtk4WidgetSet.RedrawWindow(Wnd: HWND; lprcUpdate: PRECT; hrgnUpdate: HRGN; flags: UINT): Boolean;
@@ -1864,7 +1886,9 @@ begin
   if not Result then
     Exit;
   LContext.GetClipBox(LClip);
-  Result := Types.IntersectRect(LRect, LClip, ARect);
+  LRect := ARect;
+  Result := (LRect.Left < LClip.Right) and (LClip.Left < LRect.Right) and (LRect.Top < LClip.Bottom) and
+    (LClip.Top < LRect.Bottom);
 end;
 
 function TGtk4WidgetSet.Rectangle(DC: HDC; X1, Y1, X2, Y2: Integer): Boolean;
