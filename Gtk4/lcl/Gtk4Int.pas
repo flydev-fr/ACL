@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, Types, Math, dynlibs,
   InterfaceBase, LCLType, LCLProc, LMessages, LCLPlatformDef, LCLMessageGlue, Controls, Forms, Graphics, GraphType,
-  gtk4, Gtk4Platform, Gtk4Proc, Gtk4Stats, Gtk4Objects, Gtk4Widgets;
+  gtk4, Gtk4Platform, Gtk4Frame, Gtk4Proc, Gtk4Stats, Gtk4Objects, Gtk4Widgets, Gtk4Prompt;
 
 type
   TGtk4Timer = class
@@ -191,6 +191,8 @@ type
     function GetWindowSize(Handle: hwnd; var Width, Height: integer): boolean; override;
     function RadialChord(DC: HDC; x1, y1, x2, y2, sx, sy, ex, ey: Integer): Boolean; override;
     function RadialPie(DC: HDC; x1, y1, x2, y2, Angle1, Angle2: Integer): Boolean; override;
+    function PromptUser(const DialogCaption, DialogMessage: String; DialogType: longint; Buttons: PLongint;
+      ButtonCount, DefaultIndex, EscapeResult: Longint): Longint; override;
     function RawImage_CreateBitmaps(const ARawImage: TRawImage; out ABitmap, AMask: HBitmap; ASkipMask: Boolean = False): Boolean; override;
     function RawImage_DescriptionFromBitmap(ABitmap: HBITMAP; out ADesc: TRawImageDescription): Boolean; override;
     function RawImage_DescriptionFromDevice(ADC: HDC; out ADesc: TRawImageDescription): Boolean; override;
@@ -394,7 +396,7 @@ var
   LLibrary: TLibHandle;
 begin
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
-  {$IFDEF MSWINDOWS}Gtk4WinBeforeInit;{$ENDIF}
+  {$IFDEF MSWINDOWS}Gtk4WinBeforeInit(Gtk4FrameCurrent = gfmNative);{$ENDIF}
   g_set_prgname(PAnsiChar(AnsiString(ChangeFileExt(ExtractFileName(ParamStr(0)), ''))));
   g_setenv('GSK_RENDERER', 'cairo', 0);
   if gtk_init_check() = 0 then
@@ -2231,6 +2233,12 @@ begin
     LName := 'default';
   end;
   Result := HCURSOR(gdk_cursor_new_from_name(LName, nil));
+end;
+
+function TGtk4WidgetSet.PromptUser(const DialogCaption, DialogMessage: String; DialogType: longint; Buttons: PLongint;
+  ButtonCount, DefaultIndex, EscapeResult: Longint): Longint;
+begin
+  Result := Gtk4PromptUser(DialogCaption, DialogMessage, Buttons, ButtonCount, DefaultIndex, EscapeResult);
 end;
 
 function TGtk4WidgetSet.RawImage_CreateBitmaps(const ARawImage: TRawImage; out ABitmap, AMask: HBitmap; ASkipMask: Boolean): Boolean;

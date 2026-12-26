@@ -9,7 +9,7 @@ uses
   Types, gtk4;
 
 {$IFDEF MSWINDOWS}
-procedure Gtk4WinBeforeInit;
+procedure Gtk4WinBeforeInit(AGpuAllowed: Boolean);
 function Gtk4WinClientOrigin(AWindow: PtrUInt; out AX, AY: LongInt): Boolean;
 function Gtk4WinCursorPos(out APoint: TPoint): Boolean;
 function Gtk4WinLogicalDpi: Integer;
@@ -23,7 +23,10 @@ function Gtk4WinZoomed(AWindow: PtrUInt): Boolean;
 
 var
   Gtk4WinFixedLogicalDpi: Boolean;
+  Gtk4WinGpuRenderer: Boolean = True;
 {$ENDIF}
+
+function Gtk4TranslucentSurfaces: Boolean;
 
 implementation
 
@@ -55,10 +58,17 @@ begin
   ARect^.height := (LInfo.rcWork.Bottom - LInfo.rcWork.Top) div LScale;
 end;
 
-procedure Gtk4WinBeforeInit;
+procedure Gtk4WinBeforeInit(AGpuAllowed: Boolean);
 begin
   if GetEnvironmentVariableW('GTK_CSD', nil, 0) = 0 then
     SetEnvironmentVariableW('GTK_CSD', '0');
+  if AGpuAllowed and Gtk4WinGpuRenderer and (GetEnvironmentVariableW('GSK_RENDERER', nil, 0) = 0) and
+    (GetSystemMetrics(SM_REMOTESESSION) = 0) then
+  begin
+    if GetEnvironmentVariableW('GDK_WIN32_FORCE_DCOMP', nil, 0) = 0 then
+      SetEnvironmentVariableW('GDK_WIN32_FORCE_DCOMP', '1');
+    SetEnvironmentVariableW('GSK_RENDERER', 'vulkan');
+  end;
 end;
 
 function Gtk4WinClientOrigin(AWindow: PtrUInt; out AX, AY: LongInt): Boolean;
@@ -184,5 +194,18 @@ begin
   Result := @MonitorWorkArea;
 end;
 {$ENDIF}
+
+function Gtk4TranslucentSurfaces: Boolean;
+{$IFDEF MSWINDOWS}
+var
+  LRenderer: PAnsiChar;
+{$ENDIF}
+begin
+  Result := True;
+{$IFDEF MSWINDOWS}
+  LRenderer := g_getenv('GSK_RENDERER');
+  Result := (LRenderer = nil) or (LRenderer^ = #0) or (LRenderer^ = 'c');
+{$ENDIF}
+end;
 
 end.

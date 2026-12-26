@@ -426,6 +426,8 @@ begin
     VK_F8:
       if FBoxC <> nil then
         FBoxC.BringToFront;
+    VK_F11: Log('answer ' + IntToStr(Application.MessageBox('Keep going?', 'LCL Gtk4 test', MB_YESNO)));
+    VK_F12: raise Exception.Create('Test exception');
   end;
 end;
 

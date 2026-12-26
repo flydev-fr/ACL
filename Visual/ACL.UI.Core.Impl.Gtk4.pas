@@ -212,6 +212,7 @@ function GtkLoadStockIcon(AName: PChar; ASize: Integer): TACLDib;
 implementation
 
 uses
+  Gtk4Platform,
   ACL.Graphics.Ex.Cairo,
   ACL.UI.Controls.Base,
   ACL.UI.Forms.Base,
@@ -359,7 +360,7 @@ end;
 
 function IsAlphaComposingSupports: Boolean;
 begin
-  Result := gdk_display_is_composited(gdk_display_get_default) <> 0;
+  Result := (gdk_display_is_composited(gdk_display_get_default) <> 0) and Gtk4TranslucentSurfaces;
 end;
 
 function LoadDialogIcon(AOwnerWnd: TWndHandle; AType: TMsgDlgType; ASize: Integer): TACLDib;
