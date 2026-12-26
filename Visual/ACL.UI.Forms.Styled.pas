@@ -213,6 +213,8 @@ uses
 {$ENDIF}
 {$IFDEF LCLGtk4}
   Gtk4Frame,
+  Gtk4Widgets,
+  Gtk4WSControls,
 {$ENDIF}
   ACL.Graphics.Ex,
   ACL.Graphics.SkinImage,
@@ -321,13 +323,22 @@ begin
   if not LRect.Contains(P) then
     Exit(HTNOWHERE);
 
-  if FMetrics.RectIconHitBox.Contains(P) then
-    Exit(HTSYSMENU);
-  for LButton := Low(LButton) to High(LButton) do
+{$IFDEF LCLGtk4}
+  LRect.Inflate(-dpiApply(4, FCurrentPPI));
+  if not (BorderStyle in [bsSizeable, bsSizeToolWin]) or (WindowState = wsMaximized) or LRect.Contains(P) then
+{$ENDIF}
   begin
-    if FMetrics.RectButtons[LButton].Contains(P) then
-      Exit(ButtonHitCodes[LButton]);
+    if FMetrics.RectIconHitBox.Contains(P) then
+      Exit(HTSYSMENU);
+    for LButton := Low(LButton) to High(LButton) do
+    begin
+      if FMetrics.RectButtons[LButton].Contains(P) then
+        Exit(ButtonHitCodes[LButton]);
+    end;
   end;
+{$IFDEF LCLGtk4}
+  LRect := ClientRect;
+{$ENDIF}
 
   if BorderStyle in [bsSizeable, bsSizeToolWin] then
   begin
@@ -426,6 +437,17 @@ procedure TACLAbstractStyledForm.Paint;
 begin
   if not (csDesigning in ComponentState) then
   begin
+  {$IFDEF LCLGtk4}
+    if UseCustomStyle and ((FMetrics.IconWidth > 0) <> (not Icon.Empty or not Application.Icon.Empty)) then
+      BordersChanged;
+    if UseCustomStyle and (Gtk4HandleOf(Self) is TGtk4Window) then
+    begin
+      if Active then
+        Gtk4FrameSetBorderColor(TGtk4Window(Gtk4HandleOf(Self)).Window, ColorToRGB(Style.ColorBorder1.AsColor))
+      else
+        Gtk4FrameSetBorderColor(TGtk4Window(Gtk4HandleOf(Self)).Window, ColorToRGB(Style.ColorBorder2.AsColor));
+    end;
+  {$ENDIF}
     PaintBorders(Canvas);
     PaintBorderIcons(Canvas);
     PaintCaption(Canvas);

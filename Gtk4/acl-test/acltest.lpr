@@ -191,6 +191,8 @@ begin
   Inc(FClicks);
   FButton.Caption := 'Clicked ' + IntToStr(FClicks);
   FProgress.Progress := (Round(FProgress.Progress) + 15) mod 101;
+  if GetEnvironmentVariable('ACLTEST_ICON') <> '' then
+    FHost.Icon.LoadFromFile(GetEnvironmentVariable('ACLTEST_ICON'));
 end;
 
 procedure TTestUI.ComboChange(Sender: TObject);

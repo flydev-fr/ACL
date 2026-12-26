@@ -22,6 +22,7 @@ function Gtk4FrameExtraHeight(AWindow: PGtkWindow): Integer;
 procedure Gtk4FrameInstall(AWindow: PGtkWindow; AContent: PGtkWidget);
 function Gtk4FrameOf(AWindow: PGtkWindow): TGtk4FrameMode;
 procedure Gtk4FrameSetCss(const ACss: AnsiString);
+procedure Gtk4FrameSetBorderColor(AWindow: PGtkWindow; AColor: LongInt);
 procedure Gtk4FrameSetDark(ADark: Boolean);
 function Gtk4FrameSystem: Boolean;
 
@@ -234,6 +235,26 @@ begin
     gtk_style_context_add_provider_for_display(gdk_display_get_default, PGtkStyleProvider(FUserCss), 700);
   end;
   gtk_css_provider_load_from_data(FUserCss, PAnsiChar(ACss), -1);
+end;
+
+procedure Gtk4FrameSetBorderColor(AWindow: PGtkWindow; AColor: LongInt);
+{$IFDEF MSWINDOWS}
+const
+  ColorKey = 'lclgtk4-frame-border';
+var
+  LSurface: PGdkSurface;
+{$ENDIF}
+begin
+  {$IFDEF MSWINDOWS}
+  if (AWindow = nil) or (gtk_widget_get_realized(PGtkWidget(AWindow)) = 0) or
+    (PtrUInt(g_object_get_data(PGObject(AWindow), ColorKey)) = PtrUInt(AColor and $FFFFFF) + 1) then
+    Exit;
+  LSurface := gtk_native_get_surface(PGtkNative(AWindow));
+  if LSurface = nil then
+    Exit;
+  g_object_set_data(PGObject(AWindow), ColorKey, Pointer(PtrUInt(AColor and $FFFFFF) + 1));
+  Gtk4WinSetBorderColor(Gtk4WinSurfaceHandle(LSurface), AColor and $FFFFFF);
+  {$ENDIF}
 end;
 
 procedure Gtk4FrameSetDark(ADark: Boolean);

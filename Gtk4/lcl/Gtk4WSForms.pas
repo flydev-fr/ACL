@@ -5,7 +5,7 @@ unit Gtk4WSForms;
 interface
 
 uses
-  Classes, SysUtils, Types, LCLType, Controls, Graphics, Forms, WSControls, WSForms, WSLCLClasses, gtk4, Gtk4Frame, Gtk4Widgets,
+  Classes, SysUtils, Types, LCLType, Controls, Graphics, Forms, WSControls, WSForms, WSLCLClasses, gtk4, Gtk4Frame, Gtk4Platform, Gtk4Widgets,
   Gtk4WSControls;
 
 type
@@ -71,6 +71,16 @@ class procedure TGtk4WSCustomForm.SetAlphaBlend(const ACustomForm: TCustomForm; 
 begin
   if WindowOf(ACustomForm) = nil then
     Exit;
+  {$IFDEF MSWINDOWS}
+  if not Gtk4TranslucentSurfaces then
+  begin
+    if AlphaBlend then
+      WindowOf(ACustomForm).SetWinAlpha(Alpha)
+    else
+      WindowOf(ACustomForm).SetWinAlpha(255);
+    Exit;
+  end;
+  {$ENDIF}
   if AlphaBlend then
     gtk_widget_set_opacity(PGtkWidget(WindowOf(ACustomForm).Window), Alpha / 255)
   else
@@ -95,6 +105,13 @@ end;
 
 class procedure TGtk4WSCustomForm.SetIcon(const AForm: TCustomForm; const Small, Big: HICON);
 begin
+  {$IFDEF MSWINDOWS}
+  if WindowOf(AForm) <> nil then
+  begin
+    WindowOf(AForm).UpdateIcon;
+    AForm.Invalidate;
+  end;
+  {$ENDIF}
 end;
 
 class procedure TGtk4WSCustomForm.SetModalResult(const ACustomForm: TCustomForm; ANewValue: TModalResult);

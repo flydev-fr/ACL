@@ -13,14 +13,20 @@ type
   TGtk4WinHitTest = function(AData: Pointer; AX, AY: LongInt): LongInt;
 
 procedure Gtk4WinApplyDark(AWindow: PtrUInt);
+function Gtk4WinCreateIcon(AWidth, AHeight: LongInt; APixels: Pointer): PtrUInt;
+procedure Gtk4WinDestroyIcon(AIcon: PtrUInt);
 procedure Gtk4WinBeforeInit(AGpuAllowed: Boolean);
 procedure Gtk4WinFrameInstall(AWindow: PtrUInt; AHitTest: TGtk4WinHitTest; AData: Pointer);
 procedure Gtk4WinFrameRemove(AWindow: PtrUInt);
 procedure Gtk4WinRound(AWindow: PtrUInt; ASmall: Boolean);
+procedure Gtk4WinSetAlpha(AWindow: PtrUInt; AAlpha: Byte);
+procedure Gtk4WinSetBorderColor(AWindow: PtrUInt; AColor: LongInt);
 procedure Gtk4WinSetDark(ADark: Boolean);
 procedure Gtk4WinSetIcon(AWindow: PtrUInt);
+procedure Gtk4WinSetIcons(AWindow, ABig, ASmall: PtrUInt);
 function Gtk4WinClientOrigin(AWindow: PtrUInt; out AX, AY: LongInt): Boolean;
 function Gtk4WinCursorPos(out APoint: TPoint): Boolean;
+function Gtk4WinIconSize(ABig: Boolean): LongInt;
 function Gtk4WinLogicalDpi: Integer;
 procedure Gtk4WinMoveClient(AWindow: PtrUInt; AX, AY: LongInt);
 procedure Gtk4WinNoActivate(AWindow: PtrUInt);
@@ -189,6 +195,7 @@ end;
 const
   FrameProp = 'LclGtk4Frame';
   DwmUseImmersiveDarkMode = 20;
+  DwmBorderColor = 34;
   DwmWindowCornerPreference = 33;
   DwmCornerRound = 2;
   DwmCornerRoundSmall = 3;
@@ -246,8 +253,54 @@ end;
 
 procedure Gtk4WinApplyDark(AWindow: PtrUInt);
 begin
-  if AWindow <> 0 then
-    DwmSetWindowAttribute(HWND(AWindow), DwmUseImmersiveDarkMode, @FWinDark, SizeOf(FWinDark));
+  if AWindow = 0 then
+    Exit;
+  DwmSetWindowAttribute(HWND(AWindow), DwmUseImmersiveDarkMode, @FWinDark, SizeOf(FWinDark));
+end;
+
+function Gtk4WinCreateIcon(AWidth, AHeight: LongInt; APixels: Pointer): PtrUInt;
+var
+  LBits: Pointer;
+  LHeader: TBitmapInfo;
+  LInfo: TIconInfo;
+begin
+  Result := 0;
+  if (AWidth <= 0) or (AHeight <= 0) or (APixels = nil) then
+    Exit;
+  FillChar(LHeader, SizeOf(LHeader), 0);
+  LHeader.bmiHeader.biSize := SizeOf(LHeader.bmiHeader);
+  LHeader.bmiHeader.biWidth := AWidth;
+  LHeader.bmiHeader.biHeight := -AHeight;
+  LHeader.bmiHeader.biPlanes := 1;
+  LHeader.bmiHeader.biBitCount := 32;
+  LHeader.bmiHeader.biCompression := BI_RGB;
+  FillChar(LInfo, SizeOf(LInfo), 0);
+  LInfo.fIcon := True;
+  LBits := nil;
+  LInfo.hbmColor := CreateDIBSection(0, LHeader, DIB_RGB_COLORS, LBits, 0, 0);
+  if (LInfo.hbmColor = 0) or (LBits = nil) then
+    Exit;
+  Move(APixels^, LBits^, AWidth * AHeight * 4);
+  LInfo.hbmMask := CreateBitmap(AWidth, AHeight, 1, 1, nil);
+  if LInfo.hbmMask <> 0 then
+    Result := CreateIconIndirect(@LInfo);
+  DeleteObject(LInfo.hbmColor);
+  if LInfo.hbmMask <> 0 then
+    DeleteObject(LInfo.hbmMask);
+end;
+
+function Gtk4WinIconSize(ABig: Boolean): LongInt;
+begin
+  if ABig then
+    Result := Windows.GetSystemMetrics(SM_CXICON)
+  else
+    Result := Windows.GetSystemMetrics(SM_CXSMICON);
+end;
+
+procedure Gtk4WinDestroyIcon(AIcon: PtrUInt);
+begin
+  if AIcon <> 0 then
+    DestroyIcon(HICON(AIcon));
 end;
 
 procedure Gtk4WinFrameInstall(AWindow: PtrUInt; AHitTest: TGtk4WinHitTest; AData: Pointer);
@@ -298,10 +351,46 @@ begin
   Result := True;
 end;
 
+procedure Gtk4WinSetBorderColor(AWindow: PtrUInt; AColor: LongInt);
+var
+  LColor: DWORD;
+begin
+  if AWindow = 0 then
+    Exit;
+  LColor := DWORD(AColor);
+  DwmSetWindowAttribute(HWND(AWindow), DwmBorderColor, @LColor, SizeOf(LColor));
+end;
+
+procedure Gtk4WinSetAlpha(AWindow: PtrUInt; AAlpha: Byte);
+var
+  LStyle: PtrInt;
+begin
+  if AWindow = 0 then
+    Exit;
+  LStyle := GetWindowLongPtrW(HWND(AWindow), GWL_EXSTYLE);
+  if LStyle and WS_EX_LAYERED = 0 then
+  begin
+    if AAlpha = 255 then
+      Exit;
+    SetWindowLongPtrW(HWND(AWindow), GWL_EXSTYLE, LStyle or WS_EX_LAYERED);
+  end;
+  SetLayeredWindowAttributes(HWND(AWindow), 0, AAlpha, LWA_ALPHA);
+end;
+
 procedure Gtk4WinSetDark(ADark: Boolean);
 begin
   FWinDark := ADark;
   EnumThreadWindows(GetCurrentThreadId, @DarkEnum, 0);
+end;
+
+procedure Gtk4WinSetIcons(AWindow, ABig, ASmall: PtrUInt);
+begin
+  if AWindow = 0 then
+    Exit;
+  if ABig <> 0 then
+    SendMessageW(HWND(AWindow), WM_SETICON, ICON_BIG, LPARAM(ABig));
+  if ASmall <> 0 then
+    SendMessageW(HWND(AWindow), WM_SETICON, ICON_SMALL, LPARAM(ASmall));
 end;
 
 procedure Gtk4WinSetIcon(AWindow: PtrUInt);

@@ -653,6 +653,11 @@ var
   LHandle: TGtk4Widget;
 begin
   LHandle := Gtk4HandleOf(AWinControl);
+{$IFDEF ACL_FPC_WINDOWS}
+  if (LHandle is TGtk4Window) and not Gtk4TranslucentSurfaces then
+    TGtk4Window(LHandle).SetWinAlpha(AOpacity)
+  else
+{$ENDIF}
   if LHandle is TGtk4Window then
     gtk_widget_set_opacity(TGtk4Window(LHandle).NativeWidget, AOpacity / 255)
   else if LHandle <> nil then

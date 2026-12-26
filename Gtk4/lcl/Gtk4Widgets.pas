@@ -6,6 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Types, Math, dynlibs, LCLType, LMessages, LCLProc, Controls, Forms, Graphics, LCLMessageGlue,
+  {$IFDEF MSWINDOWS}FPimage, IntfGraphics,{$ENDIF}
   LazUTF8, gtk4, Gtk4Platform, Gtk4Frame, Gtk4Proc, Gtk4Stats, Gtk4Objects;
 
 type
@@ -71,8 +72,12 @@ type
     FClampWanted: TSize;
     FFocus: TGtk4Widget;
     FFrameHandle: PtrUInt;
+    FIconBig: PtrUInt;
+    FIconSmall: PtrUInt;
+    FWinAlpha: Byte;
     FMinSize: TSize;
     FMoveTime: Int64;
+    FNormalSize: TSize;
     FPlaceTicks: Integer;
     FPlaceTimer: Cardinal;
     FPosition: TPoint;
@@ -80,6 +85,7 @@ type
     function ContentOffset: TPoint;
     {$IFDEF MSWINDOWS}
     procedure InstallWinFrame;
+    procedure MaximizedChanged;
     {$ENDIF}
     procedure MoveNative;
     function NativeScale: Integer;
@@ -99,6 +105,11 @@ type
     function NativeWidget: PGtkWidget; virtual;
     function PlaceRetry: Boolean;
     procedure SyncPosition;
+    {$IFDEF MSWINDOWS}
+    procedure ApplyWinAlpha;
+    procedure SetWinAlpha(AValue: Byte);
+    procedure UpdateIcon;
+    {$ENDIF}
     procedure SetBounds(const ARect: TRect); override;
     procedure SetMinSize(AWidth, AHeight: Integer);
     procedure SetTitle(const ATitle: string);
@@ -1039,6 +1050,18 @@ begin
   end;
 end;
 
+{$IFDEF MSWINDOWS}
+procedure WindowMaximizedNotify(AObject: PGObject; ASpec: PGParamSpec; AData: gpointer); cdecl;
+begin
+  try
+    if Gtk4IsHandle(PtrUInt(AData)) then
+      TGtk4Window(AData).MaximizedChanged;
+  except
+    Gtk4HandleException;
+  end;
+end;
+{$ENDIF}
+
 function X11Ready: Boolean;
 var
   LDisplay: PGdkDisplay;
@@ -1901,6 +1924,9 @@ begin
   AttachControllers(PGtkWidget(FWindow));
   Gtk4Connect(FWindow, 'close-request', @WindowCloseRequest, Self);
   Gtk4Connect(FWindow, 'notify::is-active', @WindowActiveNotify, Self);
+  {$IFDEF MSWINDOWS}
+  Gtk4Connect(FWindow, 'notify::maximized', @WindowMaximizedNotify, Self);
+  {$ENDIF}
 end;
 
 {$IFDEF MSWINDOWS}
@@ -1927,6 +1953,116 @@ begin
   end;
 end;
 
+procedure TGtk4Window.MaximizedChanged;
+begin
+  if gtk_window_is_maximized(FWindow) <> 0 then
+    Exit;
+  if (FNormalSize.cx > 0) and (FNormalSize.cy > 0) then
+    gtk_window_set_default_size(FWindow, FNormalSize.cx, FNormalSize.cy + Gtk4FrameExtraHeight(FWindow));
+  gtk_window_unmaximize(FWindow);
+end;
+
+function WindowIconHandle(AIcon: TIcon; ASize: Integer): PtrUInt;
+var
+  LChange: TNotifyEvent;
+  LColor: TFPColor;
+  LCurrent: Integer;
+  LImage: TLazIntfImage;
+  LPixel: PByte;
+  LPixels: array of Byte;
+  X: Integer;
+  Y: Integer;
+begin
+  Result := 0;
+  LChange := AIcon.OnChange;
+  LCurrent := AIcon.Current;
+  AIcon.OnChange := nil;
+  try
+    AIcon.Current := AIcon.GetBestIndexForSize(Size(ASize, ASize));
+    LImage := AIcon.CreateIntfImage;
+    try
+      if (LImage.Width <= 0) or (LImage.Height <= 0) then
+        Exit;
+      SetLength(LPixels, LImage.Width * LImage.Height * 4);
+      LPixel := @LPixels[0];
+      for Y := 0 to LImage.Height - 1 do
+        for X := 0 to LImage.Width - 1 do
+        begin
+          LColor := LImage.Colors[X, Y];
+          LPixel[0] := LColor.Blue shr 8;
+          LPixel[1] := LColor.Green shr 8;
+          LPixel[2] := LColor.Red shr 8;
+          LPixel[3] := LColor.Alpha shr 8;
+          Inc(LPixel, 4);
+        end;
+      Result := Gtk4WinCreateIcon(LImage.Width, LImage.Height, @LPixels[0]);
+    finally
+      LImage.Free;
+    end;
+  finally
+    AIcon.Current := LCurrent;
+    AIcon.OnChange := LChange;
+  end;
+end;
+
+procedure TGtk4Window.ApplyWinAlpha;
+var
+  LNative: PGtkWidget;
+begin
+  LNative := NativeWidget;
+  if (FWinAlpha = 0) or (LNative = nil) or (gtk_widget_get_realized(LNative) = 0) or
+    (gtk_native_get_surface(PGtkNative(LNative)) = nil) then
+    Exit;
+  Gtk4WinSetAlpha(Gtk4WinSurfaceHandle(gtk_native_get_surface(PGtkNative(LNative))), FWinAlpha);
+end;
+
+procedure TGtk4Window.SetWinAlpha(AValue: Byte);
+begin
+  if AValue = 0 then
+    AValue := 1;
+  if (FWinAlpha = 0) and (AValue = 255) then
+    Exit;
+  FWinAlpha := AValue;
+  ApplyWinAlpha;
+end;
+
+procedure TGtk4Window.UpdateIcon;
+var
+  LBig: PtrUInt;
+  LHandle: PtrUInt;
+  LIcon: TIcon;
+  LSmall: PtrUInt;
+  LSurface: PGdkSurface;
+begin
+  if (FWindow = nil) or (gtk_widget_get_realized(PGtkWidget(FWindow)) = 0) or not (FLCLObject is TCustomForm) then
+    Exit;
+  LSurface := gtk_native_get_surface(PGtkNative(FWindow));
+  if LSurface = nil then
+    Exit;
+  LHandle := Gtk4WinSurfaceHandle(LSurface);
+  LIcon := TCustomForm(FLCLObject).Icon;
+  if (LIcon = nil) or LIcon.Empty then
+    LIcon := Application.Icon;
+  if (LIcon = nil) or LIcon.Empty then
+  begin
+    Gtk4WinSetIcon(LHandle);
+    Exit;
+  end;
+  LBig := WindowIconHandle(LIcon, Gtk4WinIconSize(True));
+  LSmall := WindowIconHandle(LIcon, Gtk4WinIconSize(False));
+  Gtk4WinSetIcons(LHandle, LBig, LSmall);
+  if LBig <> 0 then
+  begin
+    Gtk4WinDestroyIcon(FIconBig);
+    FIconBig := LBig;
+  end;
+  if LSmall <> 0 then
+  begin
+    Gtk4WinDestroyIcon(FIconSmall);
+    FIconSmall := LSmall;
+  end;
+end;
+
 procedure TGtk4Window.InstallWinFrame;
 var
   LHandle: PtrUInt;
@@ -1937,7 +2073,8 @@ begin
   if LSurface = nil then
     Exit;
   LHandle := Gtk4WinSurfaceHandle(LSurface);
-  Gtk4WinSetIcon(LHandle);
+  UpdateIcon;
+  ApplyWinAlpha;
   Gtk4WinApplyDark(LHandle);
   if not Gtk4FrameSystem then
     Exit;
@@ -1980,6 +2117,8 @@ begin
   end;
   {$IFDEF MSWINDOWS}
   Gtk4WinFrameRemove(FFrameHandle);
+  Gtk4WinDestroyIcon(FIconBig);
+  Gtk4WinDestroyIcon(FIconSmall);
   {$ENDIF}
   LWindow := FWindow;
   FWindow := nil;
@@ -2274,7 +2413,11 @@ begin
   if (FWindow <> nil) and (gtk_window_is_maximized(FWindow) <> 0) then
     LSizeType := SIZE_MAXIMIZED
   else
+  begin
     LSizeType := SIZE_RESTORED;
+    if (FWindow <> nil) and (gtk_window_is_fullscreen(FWindow) = 0) then
+      FNormalSize := Size(AWidth, AHeight);
+  end;
   LCLSendSizeMsg(FLCLObject, AWidth, AHeight, LSizeType);
 end;
 
@@ -2310,6 +2453,8 @@ begin
   FBounds := ARect;
   if Gtk4AllocateDepth = 0 then
   begin
+    if (gtk_window_is_maximized(FWindow) = 0) and (gtk_window_is_fullscreen(FWindow) = 0) then
+      FNormalSize := Size(LWidth, LHeight);
     gtk_window_set_default_size(FWindow, LWidth, LHeight + Gtk4FrameExtraHeight(FWindow));
     gtk_widget_queue_resize(FWidget);
   end;
@@ -2498,6 +2643,9 @@ begin
   {$ENDIF}
   gtk_widget_set_visible(PGtkWidget(FPopover), 1);
   gtk_popover_present(FPopover);
+  {$IFDEF MSWINDOWS}
+  ApplyWinAlpha;
+  {$ENDIF}
 end;
 
 procedure TGtk4Popup.UpdatePlacement;
