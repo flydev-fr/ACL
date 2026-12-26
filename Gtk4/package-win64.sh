@@ -43,6 +43,9 @@ done
 
 cp "$MSYS/share/glib-2.0/schemas/gschemas.compiled" "$DIR/share/glib-2.0/schemas/"
 cp "$MSYS/share/icons/hicolor/index.theme" "$DIR/share/icons/hicolor/"
+mkdir -p "$DIR/Shaders/luma" "$DIR/licenses/luma-shaders"
+cp "$ROOT"/Demo/Shaders/luma/*.glsl "$DIR/Shaders/luma/"
+cp "$ROOT/Demo/Shaders/luma/LICENSE.md" "$DIR/licenses/luma-shaders/"
 
 cat > "$DIR/licenses/PACKAGES.txt" <<'TEXT'
 ACLDemo.exe is built from the ACL sources (see ACL-LICENSE) with Free Pascal;
@@ -53,6 +56,9 @@ The DLLs come unchanged from these MSYS2 ucrt64 packages. Each line gives the
 package, its version and the licence MSYS2 records for it. The licence texts
 are in the folder named after the package; a package without a folder ships
 no licence file in MSYS2. sqlite3.dll is libsqlite3-0.dll under another name.
+
+Shaders/luma holds two fragment shaders taken unchanged from the Luma project
+(https://github.com/frida/luma), MIT licence, text in luma-shaders/LICENSE.md.
 
 TEXT
 for DESC in $(grep -l -x -F -f <(sed 's|^|ucrt64/bin/|' "$OUT/$NAME.dlls") "$PACMAN"/*/files | sort -u); do

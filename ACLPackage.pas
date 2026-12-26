@@ -44,7 +44,7 @@ uses
   ACL.UI.Controls.ProgressBar, ACL.UI.Controls.ProgressBox, 
   ACL.UI.Controls.Scene2D, ACL.UI.Controls.ScrollBar, 
   ACL.UI.Controls.ScrollBox, ACL.UI.Controls.SearchBox, 
-  ACL.UI.Controls.ShellTreeView, ACL.UI.Controls.Slider, 
+  ACL.UI.Controls.ShaderView, ACL.UI.Controls.ShellTreeView, ACL.UI.Controls.Slider, 
   ACL.UI.Controls.SpinEdit, ACL.UI.Controls.Splitter, 
   ACL.UI.Controls.TabControl, ACL.UI.Controls.TextEdit, 
   ACL.UI.Controls.TimeEdit, ACL.UI.Controls.TreeList, 

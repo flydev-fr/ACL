@@ -20,6 +20,7 @@ uses
   {Vcl.}Forms,
   Demo.Pages in 'Demo.Pages.pas',
   Demo.Data in 'Demo.Data.pas',
+  Demo.Page.Welcome in 'Demo.Page.Welcome.pas',
   Demo.Page.Media in 'Demo.Page.Media.pas',
   Demo.Page.Editors in 'Demo.Page.Editors.pas',
   Demo.Page.Graphics in 'Demo.Page.Graphics.pas',

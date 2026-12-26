@@ -29,4 +29,8 @@ RTL=$(for d in "$CROSS"/lib/fpc/3.3.1/units/x86_64-win64/*/; do case "$d" in */f
   -Fi"$OUT/src" -Fu"$OUT/src/lcl" -Fu"$OUT/src/Base" -Fu"$OUT/src/Visual" -Fu"$OUT/src/Demo" \
   $RTL -Fu"$LCLOUT" \
   -FU"$OUT/units" -FE"$OUT/bin" "$MAIN"
+if [ "$PROGRAM" = demo ]; then
+  mkdir -p "$OUT/bin/Shaders/luma"
+  cp -u "$ROOT"/Demo/Shaders/luma/*.glsl "$OUT/bin/Shaders/luma/"
+fi
 echo "built $OUT/bin"

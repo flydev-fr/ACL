@@ -374,6 +374,10 @@
         <UnitName Value="ACL.UI.Controls.FlowPalette"/>
       </Item>
       <Item>
+        <Filename Value="Visual/ACL.UI.Controls.ShaderView.pas"/>
+        <UnitName Value="ACL.UI.Controls.ShaderView"/>
+      </Item>
+      <Item>
         <Filename Value="Visual/ACL.UI.Controls.GroupBox.pas"/>
         <UnitName Value="ACL.UI.Controls.GroupBox"/>
       </Item>

@@ -33,6 +33,8 @@ type
     FParent: TGtk4Widget;
     FTiles: array of TGtk4Tile;
     FTileScale: Integer;
+    FUnderlay: PGtkWidget;
+    FUnderlayScale: Single;
     FWidget: PGtkWidget;
     procedure DropPaintNode;
     procedure DropTiles;
@@ -57,12 +59,14 @@ type
     procedure SetCursor(ACursor: PGdkCursor);
     procedure SetEnabled(AValue: Boolean); virtual;
     procedure SetParent(AParent: TGtk4Widget);
+    procedure SetUnderlay(AWidget: PGtkWidget; AScale: Single = 1);
     procedure SetVisible(AValue: Boolean); virtual;
     function TopLevel: TGtk4Window;
     function Visible: Boolean;
     property Bounds: TRect read FBounds;
     property LCLObject: TWinControl read FLCLObject;
     property Parent: TGtk4Widget read FParent;
+    property Underlay: PGtkWidget read FUnderlay;
     property Widget: PGtkWidget read FWidget;
   end;
 
@@ -320,6 +324,17 @@ begin
           LAllocation.y := 0;
           LAllocation.width := AWidth;
           LAllocation.height := AHeight;
+          LHandle := PGtk4LCLWidget(AWidget)^.Handle;
+          if (LHandle <> nil) and (LHandle.FUnderlay = LChild) and (LHandle.FUnderlayScale < 1) and
+            (AWidth > 0) and (AHeight > 0) then
+          begin
+            LAllocation.width := Max(1, Round(AWidth * LHandle.FUnderlayScale));
+            LAllocation.height := Max(1, Round(AHeight * LHandle.FUnderlayScale));
+            gtk_widget_allocate(LChild, LAllocation.width, LAllocation.height, -1,
+              gsk_transform_scale(nil, AWidth / LAllocation.width, AHeight / LAllocation.height));
+            LChild := gtk_widget_get_next_sibling(LChild);
+            Continue;
+          end;
         end;
         gtk_widget_size_allocate(LChild, @LAllocation, -1);
       end;
@@ -335,22 +350,29 @@ var
   LChild: PGtkWidget;
   LHandle: TGtk4Widget;
   LStart: Int64;
+  LUnderlay: PGtkWidget;
 begin
   LStart := 0;
   if FSnapshotDepth = 0 then
     LStart := Gtk4Tick;
   Inc(FSnapshotDepth);
   LHandle := PGtk4LCLWidget(AWidget)^.Handle;
+  LUnderlay := nil;
   if LHandle <> nil then
+  begin
+    LUnderlay := LHandle.FUnderlay;
+    if LUnderlay <> nil then
+      gtk_widget_snapshot_child(AWidget, LUnderlay, ASnapshot);
     try
       LHandle.Snapshot(ASnapshot);
     except
       Gtk4HandleException;
     end;
+  end;
   LChild := gtk_widget_get_first_child(AWidget);
   while LChild <> nil do
   begin
-    if g_type_check_instance_is_a(PGTypeInstance(LChild), gtk_popover_get_type) = 0 then
+    if (LChild <> LUnderlay) and (g_type_check_instance_is_a(PGTypeInstance(LChild), gtk_popover_get_type) = 0) then
       gtk_widget_snapshot_child(AWidget, LChild, ASnapshot);
     LChild := gtk_widget_get_next_sibling(LChild);
   end;
@@ -1277,6 +1299,7 @@ begin
   DropPaintNode;
   if FWidget <> nil then
   begin
+    SetUnderlay(nil);
     PGtk4LCLWidget(FWidget)^.Handle := nil;
     if not (Self is TGtk4Window) and (gtk_widget_get_parent(FWidget) <> nil) then
       gtk_widget_unparent(FWidget);
@@ -1997,6 +2020,29 @@ begin
   FParent := AParent;
   if FParent <> nil then
     gtk_widget_set_parent(FWidget, FParent.FWidget);
+end;
+
+procedure TGtk4Widget.SetUnderlay(AWidget: PGtkWidget; AScale: Single);
+begin
+  if (AScale <= 0) or (AScale > 1) then
+    AScale := 1;
+  if (FUnderlay = AWidget) and (FUnderlayScale = AScale) then
+    Exit;
+  if FUnderlay <> AWidget then
+  begin
+    if (FUnderlay <> nil) and (gtk_widget_get_parent(FUnderlay) = FWidget) then
+      gtk_widget_unparent(FUnderlay);
+    FUnderlay := AWidget;
+    if FUnderlay <> nil then
+    begin
+      gtk_widget_set_can_target(FUnderlay, 0);
+      gtk_widget_set_focusable(FUnderlay, 0);
+      gtk_widget_insert_after(FUnderlay, FWidget, nil);
+    end;
+  end;
+  FUnderlayScale := AScale;
+  gtk_widget_queue_allocate(FWidget);
+  gtk_widget_queue_draw(FWidget);
 end;
 
 procedure TGtk4Widget.SetCursor(ACursor: PGdkCursor);

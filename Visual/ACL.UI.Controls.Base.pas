@@ -413,6 +413,17 @@ type
 
 {$ENDREGION}
 
+{$REGION ' Composited Background '}
+
+  { IACLCompositedBackground }
+
+  IACLCompositedBackground = interface
+  ['{4C2B5B0D-7E0F-4A52-9B43-0E3F7A6D2C91}']
+    function IsBackgroundComposited: Boolean;
+  end;
+
+{$ENDREGION}
+
 {$REGION ' Mouse Tracker '}
 
   { IACLMouseTracking }
@@ -1027,6 +1038,7 @@ function acCanStartDragging(const APoint1, APoint2: TPoint; ATargetDpi: Integer)
 
 procedure acDrawTransparentControlBackground(AControl: TWinControl;
   DC: HDC; R: TRect; APaintWithChildren: Boolean = True);
+function acIsBackgroundComposited(AControl: TControl): Boolean;
 procedure acInvalidateBorders(AControl: TWinControl;
   const ARect, ABorders: TRect; AErase: Boolean = True);
 procedure acInvalidateRect(AControl: TWinControl;
@@ -1098,6 +1110,23 @@ begin
 {$ENDIF}
 end;
 
+function acIsBackgroundComposited(AControl: TControl): Boolean;
+var
+  LHost: IACLCompositedBackground;
+  LParent: TWinControl;
+begin
+  LParent := AControl.Parent;
+  while LParent <> nil do
+  begin
+    if Supports(LParent, IACLCompositedBackground, LHost) then
+      Exit(LHost.IsBackgroundComposited);
+    if csOpaque in LParent.ControlStyle then
+      Exit(False);
+    LParent := LParent.Parent;
+  end;
+  Result := False;
+end;
+
 procedure acDrawTransparentControlBackground(AControl: TWinControl;
   DC: HDC; R: TRect; APaintWithChildren: Boolean = True);
 
@@ -1151,6 +1180,8 @@ var
   AParentControl: TWinControl;
   ASaveIndex: Integer;
 begin
+  if acIsBackgroundComposited(AControl) then
+    Exit;
   AParentControl := AControl.Parent;
   if (AParentControl = nil) and (AControl.ParentWindow <> 0) then
   begin

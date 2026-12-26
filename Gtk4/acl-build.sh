@@ -29,4 +29,8 @@ esac
   -Fu"$LAZ/components/freetype/lib/x86_64-linux" \
   -Fu"$LAZ/packager/units/x86_64-linux" \
   -FU"$OUT/units" -FE"$OUT/bin" "$MAIN"
+if [ "$PROGRAM" = demo ]; then
+  mkdir -p "$OUT/bin/Shaders/luma"
+  cp -u "$ROOT"/Demo/Shaders/luma/*.glsl "$OUT/bin/Shaders/luma/"
+fi
 echo "built $OUT/bin"
