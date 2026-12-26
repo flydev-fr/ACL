@@ -43,6 +43,24 @@ type
   end;
 {$ENDIF}
 
+{$IFDEF ACL_FPC_WINDOWS}
+  function RegGetValueW(AKey: PtrUInt; ASubKey, AValue: PWideChar; AFlags: Cardinal;
+    AType: PCardinal; AData: Pointer; ASize: PCardinal): LongInt; stdcall;
+    external 'advapi32.dll' name 'RegGetValueW';
+
+  function WindowsUsesDarkTheme(const AValue: UnicodeString): Boolean;
+  var
+    LData: Cardinal;
+    LSize: Cardinal;
+  begin
+    LData := 1;
+    LSize := SizeOf(LData);
+    Result := (RegGetValueW(PtrUInt($80000001),
+      'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize',
+      PWideChar(AValue), $10, nil, @LData, @LSize) = 0) and (LData = 0);
+  end;
+{$ENDIF}
+
   { TGlobalSettings }
 
   constructor TGlobalSettings.Create(AChangeEvent: TThreadMethod);
@@ -51,6 +69,9 @@ type
   begin
     FOnChange := AChangeEvent;
     LError := nil;
+  {$IFDEF ACL_FPC_WINDOWS}
+    Exit;
+  {$ENDIF}
   {$IFDEF LCLGtk4}
     SetExceptionMask(exAllArithmeticExceptions);
   {$ENDIF}
@@ -88,6 +109,9 @@ type
     LError: PGError;
   begin
     LError := nil;
+  {$IFDEF ACL_FPC_WINDOWS}
+    Exit(nil);
+  {$ENDIF}
     Result := g_dbus_proxy_call_sync(FHandle, 'Read',
       g_variant_new('(ss)', ['org.freedesktop.appearance', AName]),
       G_DBUS_CALL_FLAGS_NONE, 100, nil, @LError);
@@ -125,6 +149,11 @@ type
   var
     LValue: PGVariant;
   begin
+  {$IFDEF ACL_FPC_WINDOWS}
+    ADarkModeForApps := WindowsUsesDarkTheme('AppsUseLightTheme');
+    ADarkModeForSystem := WindowsUsesDarkTheme('SystemUsesLightTheme');
+    Exit;
+  {$ENDIF}
     LValue := FetchValue('color-scheme');
     ADarkModeForSystem := (LValue <> nil) and
       (g_variant_get_type_string(LValue) = 'u') and
