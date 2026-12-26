@@ -12,6 +12,7 @@ type
   TGtk4Window = class;
 
   TGtk4Tile = record
+    Color: Cardinal;
     Node: PGskRenderNode;
     Surface: Pcairo_surface_t;
   end;
@@ -175,6 +176,8 @@ var
   FHiddenCheck: Cardinal;
   FLastSync: Int64;
   FSnapshotDepth: Integer;
+  FTextureNodes: Boolean;
+  FTextureNodesKnown: Boolean;
   FTileBaseKey: cairo_user_data_key_t;
   FX11Display: Pointer;
   FX11Root: PtrUInt;
@@ -345,6 +348,19 @@ begin
   PGObjectClass(FParentClass)^.dispose(AObject);
 end;
 
+procedure LCLWidgetUnmap(AWidget: PGtkWidget); cdecl;
+var
+  LHandle: TGtk4Widget;
+begin
+  LHandle := PGtk4LCLWidget(AWidget)^.Handle;
+  if (LHandle <> nil) and FTextureNodes then
+  begin
+    LHandle.DropTiles;
+    LHandle.DropPaintNode;
+  end;
+  FParentClass^.unmap(AWidget);
+end;
+
 procedure LCLWidgetClassInit(AClass: gpointer; AData: gpointer); cdecl;
 begin
   FParentClass := PGtkWidgetClass(g_type_class_peek_parent(AClass));
@@ -352,6 +368,7 @@ begin
   PGtkWidgetClass(AClass)^.measure := @LCLWidgetMeasure;
   PGtkWidgetClass(AClass)^.size_allocate := @LCLWidgetSizeAllocate;
   PGtkWidgetClass(AClass)^.snapshot := @LCLWidgetSnapshot;
+  PGtkWidgetClass(AClass)^.unmap := @LCLWidgetUnmap;
 end;
 
 function Gtk4LCLWidgetGetType: GType;
@@ -1238,6 +1255,78 @@ begin
   cairo_surface_destroy(Pcairo_surface_t(AData));
 end;
 
+function TextureNodes(AWidget: PGtkWidget): Boolean;
+var
+  LNative: PGtkNative;
+  LRenderer: PGskRenderer;
+begin
+  if FTextureNodesKnown then
+    Exit(FTextureNodes);
+  Result := False;
+  LNative := gtk_widget_get_native(AWidget);
+  if LNative = nil then
+    Exit;
+  LRenderer := gtk_native_get_renderer(LNative);
+  if LRenderer = nil then
+    Exit;
+  FTextureNodes := not Gtk4IsInstanceOf(LRenderer, 'GskCairoRenderer');
+  FTextureNodesKnown := True;
+  Result := FTextureNodes;
+end;
+
+function TileTextureNode(ASurface: Pcairo_surface_t; const ABounds: graphene_rect_t): PGskRenderNode;
+var
+  LBytes: PGBytes;
+  LHeight: Integer;
+  LStride: Integer;
+  LTexture: PGdkTexture;
+  LWidth: Integer;
+begin
+  cairo_surface_flush(ASurface);
+  LWidth := cairo_image_surface_get_width(ASurface);
+  LHeight := cairo_image_surface_get_height(ASurface);
+  LStride := cairo_image_surface_get_stride(ASurface);
+  LBytes := g_bytes_new_with_free_func(cairo_image_surface_get_data(ASurface),
+    gsize(LStride) * gsize(LHeight - 1) + gsize(LWidth) * 4, @TileBaseRelease, cairo_surface_reference(ASurface));
+  LTexture := gdk_memory_texture_new(LWidth, LHeight, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, LBytes, LStride);
+  g_bytes_unref(LBytes);
+  Result := gsk_texture_node_new(LTexture, @ABounds);
+  g_object_unref(LTexture);
+end;
+
+function TileOneColor(AData: PByte; AStride, AWidth, AHeight: Integer; out AColor: Cardinal): Boolean;
+var
+  LPixel: PCardinal;
+  X: Integer;
+  Y: Integer;
+begin
+  AColor := PCardinal(AData)^;
+  if (AColor shr 24 <> 0) and (AColor shr 24 <> 255) then
+    Exit(False);
+  for Y := 0 to AHeight - 1 do
+  begin
+    LPixel := PCardinal(AData + PtrInt(AStride) * Y);
+    for X := 0 to AWidth - 1 do
+    begin
+      if LPixel^ <> AColor then
+        Exit(False);
+      Inc(LPixel);
+    end;
+  end;
+  Result := True;
+end;
+
+function TileColorNode(AColor: Cardinal; const ABounds: graphene_rect_t): PGskRenderNode;
+var
+  LColor: GdkRGBA;
+begin
+  LColor.red := ((AColor shr 16) and $FF) / 255;
+  LColor.green := ((AColor shr 8) and $FF) / 255;
+  LColor.blue := (AColor and $FF) / 255;
+  LColor.alpha := 1;
+  Result := gsk_color_node_new(@LColor, @ABounds);
+end;
+
 procedure TGtk4Widget.DropTiles;
 var
   I: Integer;
@@ -1263,8 +1352,13 @@ var
   LBox: cairo_rectangle_int_t;
   LCairo: Pcairo_t;
   LCols: Integer;
+  LColor: Cardinal;
   LCount: Integer;
+  LData: PByte;
   LNew: Pcairo_surface_t;
+  LOneColor: array of Boolean;
+  LShared: Boolean;
+  LUsed: Integer;
   LNodes: array of PGskRenderNode;
   LRect: cairo_rectangle_int_t;
   LSnapshot: PGtkSnapshot;
@@ -1298,15 +1392,40 @@ begin
     end;
     cairo_surface_flush(LBase);
     LStride := cairo_image_surface_get_stride(LBase);
+    SetLength(LOneColor, LCount);
+    LShared := True;
+    for I := 0 to LCount - 1 do
+    begin
+      TileBounds(I);
+      LOneColor[I] := TileOneColor(
+        cairo_image_surface_get_data(LBase) + PtrInt(LStride) * LTile.y * AScale + PtrInt(LTile.x) * AScale * 4,
+        LStride, LTile.width * AScale, LTile.height * AScale, FTiles[I].Color);
+      if LOneColor[I] then
+        LShared := False;
+    end;
     for I := 0 to LCount - 1 do
     begin
       TileBounds(I);
       FTiles[I].Node := nil;
-      FTiles[I].Surface := cairo_image_surface_create_for_data(
-        cairo_image_surface_get_data(LBase) + PtrInt(LStride) * LTile.y * AScale + PtrInt(LTile.x) * AScale * 4,
-        CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale, LStride);
+      FTiles[I].Surface := nil;
+      if LOneColor[I] then
+        Continue;
+      LData := cairo_image_surface_get_data(LBase) + PtrInt(LStride) * LTile.y * AScale + PtrInt(LTile.x) * AScale * 4;
+      if LShared then
+      begin
+        FTiles[I].Surface := cairo_image_surface_create_for_data(LData, CAIRO_FORMAT_ARGB32, LTile.width * AScale,
+          LTile.height * AScale, LStride);
+        cairo_surface_set_user_data(FTiles[I].Surface, @FTileBaseKey, cairo_surface_reference(LBase), @TileBaseRelease);
+      end
+      else
+      begin
+        FTiles[I].Surface := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale);
+        for J := 0 to LTile.height * AScale - 1 do
+          Move((LData + PtrInt(LStride) * J)^, (cairo_image_surface_get_data(FTiles[I].Surface) +
+            PtrInt(cairo_image_surface_get_stride(FTiles[I].Surface)) * J)^, LTile.width * AScale * 4);
+        cairo_surface_mark_dirty(FTiles[I].Surface);
+      end;
       cairo_surface_set_device_scale(FTiles[I].Surface, AScale, AScale);
-      cairo_surface_set_user_data(FTiles[I].Surface, @FTileBaseKey, cairo_surface_reference(LBase), @TileBaseRelease);
     end;
     cairo_surface_destroy(LBase);
   end
@@ -1331,11 +1450,20 @@ begin
       if cairo_region_contains_rectangle(ADamage, @LTile) = CAIRO_REGION_OVERLAP_OUT then
         Continue;
       LNew := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale);
+      if (FTiles[I].Surface = nil) and (FTiles[I].Color <> 0) then
+      begin
+        FillDWord(cairo_image_surface_get_data(LNew)^,
+          cairo_image_surface_get_stride(LNew) div 4 * LTile.height * AScale, FTiles[I].Color);
+        cairo_surface_mark_dirty(LNew);
+      end;
       cairo_surface_set_device_scale(LNew, AScale, AScale);
       LCairo := cairo_create(LNew);
       cairo_set_operator(LCairo, CAIRO_OPERATOR_SOURCE);
-      cairo_set_source_surface(LCairo, FTiles[I].Surface, 0, 0);
-      cairo_paint(LCairo);
+      if FTiles[I].Surface <> nil then
+      begin
+        cairo_set_source_surface(LCairo, FTiles[I].Surface, 0, 0);
+        cairo_paint(LCairo);
+      end;
       for J := 0 to cairo_region_num_rectangles(ADamage) - 1 do
       begin
         cairo_region_get_rectangle(ADamage, J, @LRect);
@@ -1347,15 +1475,27 @@ begin
       cairo_destroy(LCairo);
       if FTiles[I].Node <> nil then
         gsk_render_node_unref(FTiles[I].Node);
-      cairo_surface_destroy(FTiles[I].Surface);
+      if FTiles[I].Surface <> nil then
+        cairo_surface_destroy(FTiles[I].Surface);
       FTiles[I].Node := nil;
       FTiles[I].Surface := LNew;
+      cairo_surface_flush(LNew);
+      if TileOneColor(cairo_image_surface_get_data(LNew), cairo_image_surface_get_stride(LNew), LTile.width * AScale,
+        LTile.height * AScale, LColor) then
+      begin
+        cairo_surface_destroy(LNew);
+        FTiles[I].Surface := nil;
+        FTiles[I].Color := LColor;
+      end;
     end;
     cairo_surface_destroy(LBase);
   end;
   SetLength(LNodes, LCount);
+  LUsed := 0;
   for I := 0 to LCount - 1 do
   begin
+    if (FTiles[I].Surface = nil) and (FTiles[I].Color shr 24 = 0) then
+      Continue;
     if FTiles[I].Node = nil then
     begin
       Gtk4Count(gcTiles);
@@ -1364,19 +1504,27 @@ begin
       LTileRect.origin.y := LTile.y;
       LTileRect.size.width := LTile.width;
       LTileRect.size.height := LTile.height;
-      LSnapshot := gtk_snapshot_new;
-      LCairo := gtk_snapshot_append_cairo(LSnapshot, @LTileRect);
-      cairo_set_operator(LCairo, CAIRO_OPERATOR_SOURCE);
-      cairo_set_source_surface(LCairo, FTiles[I].Surface, LTile.x, LTile.y);
-      cairo_paint(LCairo);
-      cairo_destroy(LCairo);
-      FTiles[I].Node := gtk_snapshot_free_to_node(LSnapshot);
+      if FTiles[I].Surface = nil then
+        FTiles[I].Node := TileColorNode(FTiles[I].Color, LTileRect)
+      else if TextureNodes(FWidget) then
+        FTiles[I].Node := TileTextureNode(FTiles[I].Surface, LTileRect)
+      else
+      begin
+        LSnapshot := gtk_snapshot_new;
+        LCairo := gtk_snapshot_append_cairo(LSnapshot, @LTileRect);
+        cairo_set_operator(LCairo, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_surface(LCairo, FTiles[I].Surface, LTile.x, LTile.y);
+        cairo_paint(LCairo);
+        cairo_destroy(LCairo);
+        FTiles[I].Node := gtk_snapshot_free_to_node(LSnapshot);
+      end;
     end;
-    LNodes[I] := FTiles[I].Node;
+    LNodes[LUsed] := FTiles[I].Node;
+    Inc(LUsed);
   end;
   DropPaintNode;
   if LCount > 0 then
-    FPaintNode := gsk_container_node_new(@LNodes[0], LCount);
+    FPaintNode := gsk_container_node_new(@LNodes[0], LUsed);
 end;
 
 procedure TGtk4Widget.Allocated(AWidth, AHeight: Integer);
@@ -1550,6 +1698,14 @@ begin
     FNeedsPaint := False;
     FPaintSize.cx := LWidth;
     FPaintSize.cy := LHeight;
+    if TextureNodes(FWidget) then
+    begin
+      FTileScale := LScale;
+      PaintTiles(LWidth, LHeight, LScale, nil);
+      if FPaintNode <> nil then
+        gtk_snapshot_append_node(ASnapshot, FPaintNode);
+      Exit;
+    end;
     LRect.origin.x := 0;
     LRect.origin.y := 0;
     LRect.size.width := LWidth;
