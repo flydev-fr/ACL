@@ -196,6 +196,9 @@ begin
     FView.UniformColors['uAccent'] := TAlphaColor($FF8FA8FF);
     FView.Uniforms['u_scheme'] := 1;
   end;
+  FTools.Style.ColorContent1.Value := TACLApplication.GetActualColor(
+    TAlphaColor($50FFFFFF), TAlphaColor($50000000));
+  FTools.Style.ColorContent2.Value := FTools.Style.ColorContent1.Value;
   FCard.Invalidate;
 end;
 
@@ -257,7 +260,6 @@ begin
 
   FTools := TACLPanel.Create(Self);
   FTools.Parent := FView;
-  FTools.Transparent := True;
   FTools.Borders := [];
 
   FShader := TACLComboBox.Create(Self);
@@ -446,12 +448,12 @@ begin
   FSubmit.SetBounds(Scale(24), Scale(100), Scale(120), Scale(30));
   FGreeting.SetBounds(Scale(24), Scale(146), Scale(292), Scale(24));
 
-  FTools.SetBounds(LMargin, FView.ClientHeight - LMargin - Scale(56), Min(Scale(516), Max(LWidth - 2 * LMargin, 0)), Scale(30));
-  FShader.SetBounds(0, Scale(1), Scale(200), Scale(28));
-  FEnergyLabel.SetBounds(Scale(212), 0, Scale(54), Scale(30));
+  FTools.SetBounds(LMargin, FView.ClientHeight - LMargin - Scale(66), Min(Scale(526), Max(LWidth - 2 * LMargin, 0)), Scale(40));
+  FShader.SetBounds(Scale(6), Scale(6), Scale(200), Scale(28));
+  FEnergyLabel.SetBounds(Scale(218), Scale(5), Scale(54), Scale(30));
   FEnergyLabel.AlignmentVert := taVerticalCenter;
-  FEnergy.SetBounds(Scale(262), 0, Scale(150), Scale(30));
-  FAnimate.SetBounds(Scale(424), Scale(4), Scale(90), Scale(22));
+  FEnergy.SetBounds(Scale(268), Scale(5), Scale(150), Scale(30));
+  FAnimate.SetBounds(Scale(430), Scale(9), Scale(90), Scale(22));
   FStatus.SetBounds(LMargin, FTools.BoundsRect.Bottom + Scale(6), Max(LWidth - 2 * LMargin, 0), Scale(20));
 end;
 

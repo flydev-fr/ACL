@@ -9,6 +9,7 @@ uses
 
 type
   TGtk4FrameMode = (gfmNative, gfmHeaderBar, gfmCustom);
+  TGtk4FrameLook = (gflSystem, gflGtk);
 
 const
   Gtk4FrameBorderSystem = -1;
@@ -16,9 +17,9 @@ const
 
 var
   Gtk4FrameBorderColor: LongInt = Gtk4FrameBorderSystem;
-  Gtk4FrameGtkShadow: Boolean = False;
+  Gtk4FrameLook: TGtk4FrameLook = gflSystem;
   Gtk4FrameMode: TGtk4FrameMode = gfmNative;
-  Gtk4FrameRadius: Integer = 12;
+  Gtk4FrameRadius: Integer = 15;
   Gtk4FrameUseAdwaita: Boolean = True;
 
 function Gtk4FrameAdwaita: Boolean;
@@ -61,12 +62,11 @@ var
 begin
   LRadius := IntToStr(Gtk4FrameRadius) + 'px';
   Result :=
-    'window.lcl-frame.csd { border-radius: ' + LRadius + '; background: none; ' +
-    'box-shadow: 0 0 0 1px alpha(black, 0.20), 0 6px 20px 1px alpha(black, 0.30); }' +
-    'window.lcl-frame.csd:backdrop { box-shadow: 0 0 0 1px alpha(black, 0.16), 0 4px 14px 0 alpha(black, 0.18); }' +
-    'window.lcl-frame.csd.lcl-dark { outline: 1px solid alpha(white, 0.14); outline-offset: -1px; ' +
-    'box-shadow: 0 0 0 1px alpha(black, 0.65), 0 6px 20px 1px alpha(black, 0.45); }' +
-    'window.lcl-frame.csd.lcl-dark:backdrop { box-shadow: 0 0 0 1px alpha(black, 0.60), 0 4px 14px 0 alpha(black, 0.30); }' +
+    'window.lcl-frame.csd { border-radius: ' + LRadius + '; background: none; margin: 0; ' +
+    'outline: 1px solid alpha(white, 0.07); outline-offset: -1px; ' +
+    'box-shadow: 0 0 14px 5px alpha(black, 0.15), 0 0 5px 2px alpha(black, 0.10), 0 0 0 1px alpha(black, 0.05); }' +
+    'window.lcl-frame.csd:backdrop { transition: box-shadow 200ms ease-out; ' +
+    'box-shadow: 0 0 14px 5px transparent, 0 0 10px 5px alpha(black, 0.08), 0 0 0 1px alpha(black, 0.05); }' +
     'window.lcl-frame.csd .lcl-frame-content { border-radius: ' + LRadius + '; }' +
     'window.lcl-frame.lcl-frame-bar.csd .lcl-frame-content { border-radius: 0 0 ' + LRadius + ' ' + LRadius + '; }' +
     'window.lcl-frame.lcl-frame-bar.csd headerbar { border-radius: ' + LRadius + ' ' + LRadius + ' 0 0; min-height: 36px; }' +
@@ -124,7 +124,7 @@ begin
     else if LEnv = 'custom-gtk' then
     begin
       Gtk4FrameMode := gfmCustom;
-      Gtk4FrameGtkShadow := True;
+      Gtk4FrameLook := gflGtk;
     end;
     LEnv := LowerCase(GetEnvironmentVariable('LCLGTK4_FRAME_BORDER'));
     if LEnv = 'system' then
@@ -171,7 +171,7 @@ end;
 
 function Gtk4FrameSystem: Boolean;
 begin
-  Result := {$IFDEF MSWINDOWS}(Gtk4FrameCurrent = gfmCustom) and not Gtk4FrameGtkShadow{$ELSE}False{$ENDIF};
+  Result := {$IFDEF MSWINDOWS}(Gtk4FrameCurrent = gfmCustom) and (Gtk4FrameLook = gflSystem){$ELSE}False{$ENDIF};
 end;
 
 function Gtk4FrameAdwaita: Boolean;
