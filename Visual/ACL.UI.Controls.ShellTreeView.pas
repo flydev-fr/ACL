@@ -250,6 +250,9 @@ uses
   LazGdk3,
   LazGtk3,
 {$ENDIF}
+{$IFDEF LCLGtk4}
+  Gtk4Shell,
+{$ENDIF}
   ACL.Utils.Logger,
 {$IF DEFINED(MSWINDOWS)}
   ACL.Utils.Desktop,
@@ -345,8 +348,37 @@ const
 
   function FetchIcon(const APath: string): Integer;
 {$IFDEF LCLGtk4}
+  var
+    LDib: TACLDib;
+    LBmp: TBitmap;
+    LKey: string;
+    LPixels: TBytes;
   begin
     Result := RegularFolderImageIndex;
+    try
+      LKey := Gtk4FileIconKey(APath, APath = PathDelim);
+      if LKey = '' then
+        Exit;
+      if FCache.TryGetValue(LKey, Result) then
+        Exit;
+      Result := RegularFolderImageIndex;
+      if Gtk4FileIconPixels(APath, Width, APath = PathDelim, LPixels) then
+      begin
+        LDib := TACLDib.Create;
+        LBmp := TBitmap.Create;
+        try
+          LDib.Assign(PACLPixel32(@LPixels[0]), Width, Width);
+          LDib.AssignTo(LBmp);
+          Result := Add(LBmp, nil);
+          FCache.Add(LKey, Result);
+        finally
+          LBmp.Free;
+          LDib.Free;
+        end;
+      end;
+    except
+      Result := RegularFolderImageIndex;
+    end;
 {$ELSE}
   var
     LError: PGError;
