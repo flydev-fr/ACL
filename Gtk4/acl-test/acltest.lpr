@@ -28,6 +28,7 @@ uses
   ACL.UI.Forms,
   ACL.UI.Menus,
   ACL.Utils.Common,
+  ACL.Utils.FileSystem,
   ACL.Utils.DPIAware;
 
 type
@@ -181,6 +182,10 @@ begin
   finally
     FTree.EndUpdate;
   end;
+  if GetEnvironmentVariable('ACLTEST_STAT') <> '' then
+    with TACLFileStat.Create(GetEnvironmentVariable('ACLTEST_STAT')) do
+      WriteLn(StdErr, 'acltest stat created=', FormatDateTime('yyyy-mm-dd hh:nn:ss', CreationTime),
+        ' written=', FormatDateTime('yyyy-mm-dd hh:nn:ss', LastWriteTime), ' size=', Size);
   if GetEnvironmentVariable('ACLTEST_DRAG') <> '' then
   begin
     FTree.OptionsBehavior.DropSource := True;

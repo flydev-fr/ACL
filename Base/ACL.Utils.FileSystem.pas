@@ -1617,7 +1617,22 @@ end;
 
 {$ELSEIF DEFINED(ACL_FPC_WINDOWS)}
 
+function WinFileTimeToLocalFileTime(AFileTime, ALocalTime: PQWord): LongBool; stdcall;
+  external 'kernel32.dll' name 'FileTimeToLocalFileTime';
+
 function TACLFileStat.Init(const AFileName: string): Boolean;
+
+  function DecodeTime(const ATime): TDateTime;
+  var
+    L: QWord;
+  begin
+    L := 0;
+    if WinFileTimeToLocalFileTime(@ATime, @L) and (L <> 0) then
+      Result := L / 864000000000 - 109205
+    else
+      Result := 0;
+  end;
+
 var
   LInfo: TSearchRec;
 begin
@@ -1625,9 +1640,9 @@ begin
   Result := FindFirst(acExcludeTrailingPathDelimiter(AFileName), faAnyFile, LInfo) = 0;
   if Result then
   try
-    CreationTime := LInfo.TimeStamp;
-    LastAccessTime := LInfo.TimeStamp;
-    LastWriteTime := LInfo.TimeStamp;
+    CreationTime := DecodeTime(LInfo.FindData.ftCreationTime);
+    LastAccessTime := DecodeTime(LInfo.FindData.ftLastAccessTime);
+    LastWriteTime := DecodeTime(LInfo.FindData.ftLastWriteTime);
     Size := LInfo.Size;
     Attributes := LInfo.Attr;
   finally
