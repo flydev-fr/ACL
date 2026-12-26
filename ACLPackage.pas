@@ -36,7 +36,7 @@ uses
   ACL.UI.Controls.DateTimeEdit, ACL.UI.Controls.Docking, 
   ACL.UI.Controls.DropDown, ACL.UI.Controls.FlowDiagram, 
   ACL.UI.Controls.FlowDiagram.Types, ACL.UI.Controls.FlowPalette, 
-  ACL.UI.Controls.GroupBox, ACL.UI.Controls.HexView, 
+  ACL.UI.Controls.GroupBox, ACL.UI.Controls.HeaderBar, ACL.UI.Controls.HexView, 
   ACL.UI.Controls.ImageComboBox, ACL.UI.Controls.Images, 
   ACL.UI.Controls.Labels, ACL.UI.Controls.MagnifierGlass, 
   ACL.UI.Controls.Memo, ACL.UI.Controls.ObjectInspector, 

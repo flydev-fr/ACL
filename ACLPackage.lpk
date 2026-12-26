@@ -378,6 +378,10 @@
         <UnitName Value="ACL.UI.Controls.ShaderView"/>
       </Item>
       <Item>
+        <Filename Value="Visual/ACL.UI.Controls.HeaderBar.pas"/>
+        <UnitName Value="ACL.UI.Controls.HeaderBar"/>
+      </Item>
+      <Item>
         <Filename Value="Visual/ACL.UI.Controls.GroupBox.pas"/>
         <UnitName Value="ACL.UI.Controls.GroupBox"/>
       </Item>

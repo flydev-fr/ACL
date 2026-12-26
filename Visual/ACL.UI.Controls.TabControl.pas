@@ -155,12 +155,14 @@ type
     DefaultTabShrinkFactor = 80;
   strict private
     FControl: TACLCustomTabControl;
+    FShowTabs: Boolean;
     FStyle: TACLTabsStyle;
     FTabIndent: Integer;
     FTabPosition: TACLTabsPosition;
     FTabShrinkFactor: Integer;
     FTabWidth: Integer;
 
+    procedure SetShowTabs(AValue: Boolean);
     procedure SetStyle(AValue: TACLTabsStyle);
     procedure SetTabIndent(AValue: Integer);
     procedure SetTabPosition(AValue: TACLTabsPosition);
@@ -172,6 +174,7 @@ type
   public
     constructor Create(AControl: TACLCustomTabControl);
   published
+    property ShowTabs: Boolean read FShowTabs write SetShowTabs default True;
     property Style: TACLTabsStyle read FStyle write SetStyle default tsTab;
     property TabIndent: Integer read FTabIndent write SetTabIndent default DefaultTabIndent;
     property TabPosition: TACLTabsPosition read FTabPosition write SetTabPosition default DefaultTabPosition;
@@ -271,6 +274,7 @@ type
     destructor Destroy; override;
     function HitTest(X, Y: Integer; out AViewItem: TACLTabViewItem): Boolean;
     procedure JumpToNextPage(AForward: Boolean);
+    function MeasureTabs: TSize;
     //# Properties
     property HoverTab: TACLTab read FHoverTab;
   published
@@ -1077,11 +1081,46 @@ var
   I: Integer;
 begin
   ViewItems.Clear;
+  if not OptionsView.ShowTabs then
+    Exit;
   for I := 0 to Tabs.Count - 1 do
   begin
     if Tabs[I].Visible then
       ViewItems.Add(TACLTabViewItem.Create(Tabs[I]));
   end;
+end;
+
+function TACLCustomTabControl.MeasureTabs: TSize;
+var
+  I: Integer;
+  LCount: Integer;
+  LIndent: Integer;
+  LTabs: Boolean;
+begin
+  LTabs := OptionsView.Style = tsTab;
+  LIndent := dpiApply(OptionsView.TabIndent, FCurrentPPI);
+  LCount := 0;
+  Result.cx := 2 * IfThen(LTabs, LIndent + 1);
+  for I := 0 to Tabs.Count - 1 do
+    if Tabs[I].Visible then
+    begin
+      if OptionsView.TabWidth > 0 then
+        Inc(Result.cx, dpiApply(OptionsView.TabWidth, FCurrentPPI))
+      else
+        Inc(Result.cx, GetTabMargins.MarginsWidth + Max(
+          Style.HeaderFont.MeasureSize(Tabs[I].Caption).cx,
+          Style.HeaderFontActive.MeasureSize(Tabs[I].Caption).cx));
+      Inc(LCount);
+    end;
+  if LCount > 1 then
+    Inc(Result.cx, LIndent * (LCount - 1));
+  Result.cy := GetTabMargins.MarginsHeight + Max(
+    Style.HeaderFont.MeasureSize(acMeasureTextPattern).Height,
+    Style.HeaderFontActive.MeasureSize(acMeasureTextPattern).Height);
+  if LTabs then
+    Inc(Result.cy, dpiApply(TACLStyleTabControl.Offset, FCurrentPPI))
+  else
+    Inc(Result.cy, LIndent);
 end;
 
 procedure TACLCustomTabControl.SetActiveIndex(AValue: Integer);
@@ -1251,6 +1290,7 @@ constructor TACLTabsOptionsView.Create(AControl: TACLCustomTabControl);
 begin
   inherited Create;
   FControl := AControl;
+  FShowTabs := True;
   FTabIndent := DefaultTabIndent;
   FTabPosition := DefaultTabPosition;
   FTabShrinkFactor := DefaultTabShrinkFactor;
@@ -1260,6 +1300,7 @@ procedure TACLTabsOptionsView.AssignTo(Dest: TPersistent);
 begin
   if Dest is TACLTabsOptionsView then
   begin
+    TACLTabsOptionsView(Dest).FShowTabs := FShowTabs;
     TACLTabsOptionsView(Dest).FStyle := FStyle;
     TACLTabsOptionsView(Dest).FTabIndent := FTabIndent;
     TACLTabsOptionsView(Dest).FTabPosition := FTabPosition;
@@ -1272,6 +1313,15 @@ end;
 procedure TACLTabsOptionsView.Changed;
 begin
   FControl.FullRefresh;
+end;
+
+procedure TACLTabsOptionsView.SetShowTabs(AValue: Boolean);
+begin
+  if AValue <> FShowTabs then
+  begin
+    FShowTabs := AValue;
+    Changed;
+  end;
 end;
 
 procedure TACLTabsOptionsView.SetStyle(AValue: TACLTabsStyle);

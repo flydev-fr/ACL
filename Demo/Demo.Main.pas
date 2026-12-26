@@ -13,9 +13,12 @@ uses
   ACL.FileFormats.XML,
   ACL.Threading,
   ACL.UI.Application,
+  ACL.UI.Controls.Buttons,
   ACL.UI.Controls.Docking,
+  ACL.UI.Controls.HeaderBar,
   ACL.UI.Controls.Memo,
   ACL.UI.Controls.ObjectInspector,
+  ACL.UI.Controls.SearchBox,
   ACL.UI.Controls.ShellTreeView,
   ACL.UI.Controls.TabControl,
   ACL.UI.Forms,
@@ -36,32 +39,47 @@ type
     FDefaultLayout: TACLXMLDocument;
     FExplorer: TACLDockPanel;
     FFolders: TACLShellTreeView;
+    FHeader: TACLHeaderBar;
+    FHeaderLayout: Boolean;
+    FLive: TACLBadge;
     FInspector: TACLDockPanel;
     FLog: TACLMemo;
     FMenu: TACLPopupMenu;
     FMenuBar: TACLMainMenu;
+    FMenuButton: TACLButton;
     FOutput: TACLDockPanel;
     FPages: TACLPageControl;
     FProperties: TACLObjectInspector;
+    FSearch: TACLSearchEdit;
     FSite: TACLDockSite;
+    FSwitcher: TACLTabControl;
+    FThemeButton: TACLButton;
 
     function AddItem(AParent: TMenuItem; const ACaption: string;
       AOnClick: TNotifyEvent; AOnShow: TNotifyEvent = nil; ATag: NativeInt = 0): TACLMenuItem;
     function AddPanel(AParent: TACLDockGroup; const AName, ACaption: string;
       AAlign: TAlign; ASize: Integer): TACLDockPanel;
     procedure BuildDocking;
+    procedure BuildHeader;
     procedure BuildMenu;
     procedure ConfigRestore;
     procedure ConfigSave;
     //# Handlers
     procedure HandlerExit(Sender: TObject);
+    procedure HandlerHeaderLayoutClick(Sender: TObject);
+    procedure HandlerHeaderLayoutShow(Sender: TObject);
+    procedure HandlerPageChanged(Sender: TObject; AActiveIndex: Integer);
     procedure HandlerPanelClick(Sender: TObject);
     procedure HandlerPanelShow(Sender: TObject);
     procedure HandlerResetLayout(Sender: TObject);
     procedure HandlerScaleClick(Sender: TObject);
     procedure HandlerScaleShow(Sender: TObject);
+    procedure HandlerSearchChange(Sender: TObject);
+    procedure HandlerSwitcherChanged(Sender: TObject; AActiveIndex: Integer);
+    procedure HandlerThemeToggle(Sender: TObject);
     procedure HandlerThemeClick(Sender: TObject);
     procedure HandlerThemeShow(Sender: TObject);
+    procedure UpdateHeader;
   protected
     procedure ApplicationSettingsChanged(AChanges: TACLApplicationChanges); override;
   public
@@ -80,14 +98,34 @@ type
 var
   MainForm: TMainForm;
 
+function DemoHeaderBarLayout: Boolean;
+
 implementation
 
 const
+  HeaderLayoutKey = 'HeaderBar';
+  HeaderLayoutVariable = 'ACLDEMO_HEADERBAR';
   ThemeNames: array[TACLBoolean] of string = ('system', 'light', 'dark');
   ThemeCaptions: array[TACLBoolean] of string = ('&System', '&Light', '&Dark');
 
 type
   TDockControlAccess = class(TACLDockControl);
+
+function DemoHeaderBarLayout: Boolean;
+var
+  LConfig: TACLIniFile;
+  LValue: string;
+begin
+  LValue := GetEnvironmentVariable(HeaderLayoutVariable);
+  if LValue <> '' then
+    Exit(LValue <> '0');
+  LConfig := TACLIniFile.Create(ChangeFileExt(ParamStr(0), '.ini'));
+  try
+    Result := LConfig.ReadBool(SettingsSection, HeaderLayoutKey, False);
+  finally
+    LConfig.Free;
+  end;
+end;
 
 { TMainForm }
 
@@ -105,10 +143,13 @@ begin
   ClientHeight := dpiApply(720, PixelsPerInch);
 
   FController := TACLApplicationController.Create(Self);
+  FHeaderLayout := DemoHeaderBarLayout;
   BuildMenu;
   BuildDocking;
   DemoShell := Self;
   TDemoPages.Populate(FPages);
+  if FHeaderLayout then
+    BuildHeader;
 
   FDefaultLayout := TACLXMLDocument.Create;
   FSite.LayoutSave(FDefaultLayout);
@@ -161,6 +202,7 @@ begin
   if acScalingMode in AChanges then
     Log(Format('Scale: %d dpi', [TACLApplication.GetTargetDPI(Self)]));
   TDemoPages.AppChanged(AChanges);
+  UpdateHeader;
 end;
 
 procedure TMainForm.BuildDocking;
@@ -203,6 +245,56 @@ begin
   FLog.ReadOnly := True;
 end;
 
+procedure TMainForm.BuildHeader;
+var
+  I: Integer;
+begin
+  FHeader := TACLHeaderBar.Create(Self);
+  FHeader.Parent := Self;
+
+  FSearch := TACLSearchEdit.Create(Self);
+  FSearch.Width := dpiApply(170, PixelsPerInch);
+  FSearch.TextHint := 'Search';
+  FSearch.OnChange := HandlerSearchChange;
+  FHeader.Add(FSearch, hbpStart);
+
+  FSwitcher := TACLTabControl.Create(Self);
+  FSwitcher.Borders := [];
+  FSwitcher.OptionsView.Style := tsHeader;
+  for I := 0 to FPages.PageCount - 1 do
+    FSwitcher.Tabs.Add(FPages.Pages[I].Caption);
+  FSwitcher.ActiveIndex := FPages.ActiveIndex;
+  FSwitcher.OnTabChanged := HandlerSwitcherChanged;
+  FHeader.Add(FSwitcher, hbpCenter);
+  FPages.OptionsView.ShowTabs := False;
+  FPages.OnTabChanged := HandlerPageChanged;
+
+  FLive := TACLBadge.Create(Self);
+  FLive.Caption := 'live';
+  FLive.SetBounds(0, 0, dpiApply(40, PixelsPerInch), dpiApply(20, PixelsPerInch));
+  FLive.Hint := 'A label with a rounded background';
+  FLive.ShowHint := True;
+  FHeader.Add(FLive, hbpEnd);
+
+  FThemeButton := TACLButton.Create(Self);
+  FThemeButton.SetBounds(0, 0, dpiApply(52, PixelsPerInch), dpiApply(26, PixelsPerInch));
+  FThemeButton.Hint := 'Switch between the light and the dark theme';
+  FThemeButton.ShowHint := True;
+  FThemeButton.OnClick := HandlerThemeToggle;
+  FHeader.Add(FThemeButton, hbpEnd);
+
+  FMenuButton := TACLButton.Create(Self);
+  FMenuButton.SetBounds(0, 0, dpiApply(44, PixelsPerInch), dpiApply(26, PixelsPerInch));
+  FMenuButton.Caption := string(WideString(#$2261));
+  FMenuButton.Kind := sbkDropDown;
+  FMenuButton.DropDownMenu := FMenu;
+  FMenuButton.Hint := 'Menu';
+  FMenuButton.ShowHint := True;
+  FHeader.Add(FMenuButton, hbpEnd);
+
+  UpdateHeader;
+end;
+
 procedure TMainForm.BuildMenu;
 const
   Scales: array[0..4] of Integer = (0, 96, 120, 144, 192);
@@ -223,6 +315,7 @@ begin
   AddItem(LGroup, '&Output', HandlerPanelClick, HandlerPanelShow, 2);
   AddItem(LGroup, '-', nil);
   AddItem(LGroup, '&Reset layout', HandlerResetLayout);
+  AddItem(LGroup, '&Header bar layout', HandlerHeaderLayoutClick, HandlerHeaderLayoutShow);
 
   LGroup := AddItem(FMenu.Items, '&Theme', nil);
   for LTheme := Low(TACLBoolean) to High(TACLBoolean) do
@@ -240,6 +333,8 @@ begin
         HandlerScaleClick, HandlerScaleShow, Scales[I]).RadioItem := True;
   end;
 
+  if FHeaderLayout then
+    Exit;
   FMenuBar := TACLMainMenu.Create(Self);
   FMenuBar.Parent := Self;
   FMenuBar.Menu := FMenu;
@@ -252,6 +347,7 @@ end;
 
 procedure TMainForm.ConfigRestore;
 begin
+  UpdateHeader;
   if not FConfig.ReadBool(SettingsSection, SettingsRestore, True) then
     Exit;
   if FConfig.ReadBool(SettingsSection, SettingsRestoreWindow, True) and
@@ -323,6 +419,30 @@ begin
   Close;
 end;
 
+procedure TMainForm.HandlerHeaderLayoutClick(Sender: TObject);
+var
+  LValue: Boolean;
+begin
+  LValue := not FConfig.ReadBool(SettingsSection, HeaderLayoutKey, False);
+  FConfig.WriteBool(SettingsSection, HeaderLayoutKey, LValue);
+  FConfig.UpdateFile;
+  if LValue then
+    Log('Header bar layout: on at the next start.')
+  else
+    Log('Header bar layout: off at the next start.');
+end;
+
+procedure TMainForm.HandlerHeaderLayoutShow(Sender: TObject);
+begin
+  TMenuItem(Sender).Checked := FConfig.ReadBool(SettingsSection, HeaderLayoutKey, False);
+end;
+
+procedure TMainForm.HandlerPageChanged(Sender: TObject; AActiveIndex: Integer);
+begin
+  if FSwitcher <> nil then
+    FSwitcher.ActiveIndex := AActiveIndex;
+end;
+
 procedure TMainForm.HandlerPanelClick(Sender: TObject);
 var
   LPanel: TACLDockPanel;
@@ -361,6 +481,24 @@ begin
   TMenuItem(Sender).Checked := FController.TargetDPI = TComponent(Sender).Tag;
 end;
 
+procedure TMainForm.HandlerSearchChange(Sender: TObject);
+begin
+  Log('Search: ' + FSearch.Text);
+end;
+
+procedure TMainForm.HandlerSwitcherChanged(Sender: TObject; AActiveIndex: Integer);
+begin
+  FPages.ActiveIndex := AActiveIndex;
+end;
+
+procedure TMainForm.HandlerThemeToggle(Sender: TObject);
+begin
+  if TACLApplication.IsDarkMode then
+    FController.DarkMode := TACLBoolean.False
+  else
+    FController.DarkMode := TACLBoolean.True;
+end;
+
 procedure TMainForm.HandlerThemeClick(Sender: TObject);
 begin
   FController.DarkMode := TACLBoolean(TComponent(Sender).Tag);
@@ -369,6 +507,21 @@ end;
 procedure TMainForm.HandlerThemeShow(Sender: TObject);
 begin
   TMenuItem(Sender).Checked := Ord(FController.DarkMode) = TComponent(Sender).Tag;
+end;
+
+procedure TMainForm.UpdateHeader;
+var
+  LSize: TSize;
+begin
+  if FHeader = nil then
+    Exit;
+  if TACLApplication.IsDarkMode then
+    FThemeButton.Caption := 'Light'
+  else
+    FThemeButton.Caption := 'Dark';
+  LSize := FSwitcher.MeasureTabs;
+  FSwitcher.SetBounds(FSwitcher.Left, FSwitcher.Top, LSize.cx, LSize.cy);
+  FHeader.Changed;
 end;
 
 end.

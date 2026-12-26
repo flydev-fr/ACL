@@ -25,6 +25,9 @@ type
     FBaseNode: PGskRenderNode;
     FBounds: TRect;
     FDamage: Pcairo_region_t;
+    FHosted: Boolean;
+    FHostShrinks: Boolean;
+    FHostWanted: TSize;
     FLCLObject: TWinControl;
     FNeedsPaint: Boolean;
     FPaintDamage: Pcairo_region_t;
@@ -40,6 +43,7 @@ type
     procedure DropTiles;
     procedure Hidden;
     procedure PaintTiles(AWidth, AHeight, AScale: Integer; ADamage: Pcairo_region_t);
+    procedure SyncHosted;
   protected
     procedure Allocated(AWidth, AHeight: Integer); virtual;
     procedure CreateWidget;
@@ -51,6 +55,7 @@ type
     destructor Destroy; override;
     function ClientSize: TSize;
     function DeliverMessage(var AMessage): LRESULT;
+    function HostInFrame(APlace: TGtk4FramePlace): Boolean;
     procedure Invalidate(ARect: PRect = nil);
     function OffsetInTopLevel: TPoint;
     function ScreenOrigin: TPoint;
@@ -60,6 +65,7 @@ type
     procedure SetEnabled(AValue: Boolean); virtual;
     procedure SetParent(AParent: TGtk4Widget);
     procedure SetUnderlay(AWidget: PGtkWidget; AScale: Single = 1);
+    procedure Unhost;
     procedure SetVisible(AValue: Boolean); virtual;
     function TopLevel: TGtk4Window;
     function Visible: Boolean;
@@ -285,6 +291,7 @@ end;
 
 procedure LCLWidgetSizeAllocate(AWidget: PGtkWidget; AWidth, AHeight, ABaseline: Integer); cdecl;
 var
+  I: Integer;
   LAllocation: GtkAllocation;
   LChild: PGtkWidget;
   LHandle: TGtk4Widget;
@@ -296,6 +303,10 @@ begin
       LHandle := PGtk4LCLWidget(AWidget)^.Handle;
       if LHandle <> nil then
         LHandle.Allocated(AWidth, AHeight);
+      if (LHandle is TGtk4Window) and (Gtk4FrameBar(TGtk4Window(LHandle).FWindow) <> nil) then
+        for I := FHandles.Count - 1 downto 0 do
+          if (I < FHandles.Count) and TGtk4Widget(FHandles[I]).FHosted and (TGtk4Widget(FHandles[I]).FParent = LHandle) then
+            TGtk4Widget(FHandles[I]).SyncHosted;
     except
       Gtk4HandleException;
     end;
@@ -490,13 +501,23 @@ end;
 
 function PickHandle(AWindow: TGtk4Window; const APoint: TPoint): TGtk4Widget;
 var
+  LBar: PGtkWidget;
   LWidget: PGtkWidget;
+  LX: Double;
+  LY: Double;
 begin
   Result := nil;
   if (APoint.X < 0) or (APoint.Y < 0) or (APoint.X >= gtk_widget_get_width(AWindow.FWidget)) or
     (APoint.Y >= gtk_widget_get_height(AWindow.FWidget)) then
-    Exit;
-  LWidget := gtk_widget_pick(AWindow.FWidget, APoint.X + 0.5, APoint.Y + 0.5, GTK_PICK_DEFAULT);
+  begin
+    LBar := Gtk4FrameBar(AWindow.FWindow);
+    if (LBar = nil) or (gtk_widget_translate_coordinates(AWindow.FWidget, LBar, APoint.X + 0.5, APoint.Y + 0.5,
+      @LX, @LY) = 0) then
+      Exit;
+    LWidget := gtk_widget_pick(LBar, LX, LY, GTK_PICK_DEFAULT);
+  end
+  else
+    LWidget := gtk_widget_pick(AWindow.FWidget, APoint.X + 0.5, APoint.Y + 0.5, GTK_PICK_DEFAULT);
   while (LWidget <> nil) and (Result = nil) do
   begin
     Result := Gtk4HandleFromWidget(LWidget);
@@ -851,7 +872,14 @@ begin
       LTarget := Gtk4Grab;
   end;
   if LTarget = nil then
+  begin
+    if (AType = GDK_MOTION_NOTIFY) and (Gtk4PointerWindow = AWindow) then
+    begin
+      Gtk4PointerWindow := nil;
+      Application.DoBeforeMouseMessage(nil);
+    end;
     Exit;
+  end;
   if (AType = GDK_MOTION_NOTIFY) and ((Gtk4MouseDown <> nil) or (Gtk4Capture <> nil)) and
     (Gtk4PointerWindow = AWindow) and (Gtk4PointerPos.X = LPoint.X) and (Gtk4PointerPos.Y = LPoint.Y) then
     Exit(True);
@@ -1299,6 +1327,7 @@ begin
   DropPaintNode;
   if FWidget <> nil then
   begin
+    Unhost;
     SetUnderlay(nil);
     PGtk4LCLWidget(FWidget)^.Handle := nil;
     if not (Self is TGtk4Window) and (gtk_widget_get_parent(FWidget) <> nil) then
@@ -1782,10 +1811,96 @@ end;
 
 procedure TGtk4Widget.Allocated(AWidth, AHeight: Integer);
 begin
+  if FHosted then
+    SyncHosted;
+end;
+
+procedure TGtk4Widget.SyncHosted;
+var
+  LHeight: Integer;
+  LOrigin: graphene_point_t;
+  LPoint: graphene_point_t;
+  LRect: TRect;
+  LResized: Boolean;
+  LWidth: Integer;
+  LWindow: TGtk4Window;
+begin
+  LWindow := TopLevel;
+  if LWindow = nil then
+    Exit;
+  graphene_point_init(@LOrigin, 0, 0);
+  if gtk_widget_compute_point(FWidget, LWindow.FWidget, @LOrigin, @LPoint) = 0 then
+    Exit;
+  LWidth := gtk_widget_get_width(FWidget);
+  LHeight := gtk_widget_get_height(FWidget);
+  LRect := Types.Bounds(Round(LPoint.x), Round(LPoint.y), LWidth, LHeight);
+  LResized := (LWidth <> FBounds.Right - FBounds.Left) or (LHeight <> FBounds.Bottom - FBounds.Top);
+  FBounds := LRect;
+  if LResized then
+    Invalidate;
+  if (FLCLObject.Left <> LRect.Left) or (FLCLObject.Top <> LRect.Top) then
+    LCLSendMoveMsg(FLCLObject, LRect.Left, LRect.Top, Move_SourceIsInterface);
+  if Gtk4IsHandle(PtrUInt(Self)) and (LResized or (FLCLObject.Width <> LWidth) or (FLCLObject.Height <> LHeight)) then
+    LCLSendSizeMsg(FLCLObject, LWidth, LHeight, SIZE_RESTORED);
+end;
+
+function HostResizeIdle(AData: gpointer): gboolean; cdecl;
+begin
+  Result := 0;
+  if Gtk4IsHandle(PtrUInt(AData)) and TGtk4Widget(AData).FHosted then
+    gtk_widget_queue_resize(TGtk4Widget(AData).FWidget);
+end;
+
+function TGtk4Widget.HostInFrame(APlace: TGtk4FramePlace): Boolean;
+var
+  LWindow: TGtk4Window;
+begin
+  Result := False;
+  if (Self is TGtk4Window) or (FWidget = nil) then
+    Exit;
+  LWindow := TopLevel;
+  if (LWindow = nil) or (LWindow.FWindow = nil) or (FParent <> LWindow) then
+    Exit;
+  Unhost;
+  FHostWanted := ClientSize;
+  FHostShrinks := APlace = gfpTitle;
+  Result := Gtk4FramePack(LWindow.FWindow, FWidget, APlace);
+  if not Result then
+    Exit;
+  FHosted := True;
+  gtk_widget_set_valign(FWidget, GTK_ALIGN_CENTER);
+  gtk_widget_set_halign(FWidget, GTK_ALIGN_CENTER);
+  gtk_widget_queue_resize(FWidget);
+end;
+
+procedure TGtk4Widget.Unhost;
+begin
+  if not FHosted then
+    Exit;
+  FHosted := False;
+  Gtk4FrameUnpack(FWidget);
+  if gtk_widget_get_parent(FWidget) <> nil then
+    gtk_widget_unparent(FWidget);
+  gtk_widget_set_valign(FWidget, GTK_ALIGN_FILL);
+  gtk_widget_set_halign(FWidget, GTK_ALIGN_FILL);
+  if (FParent <> nil) and (FParent.FWidget <> nil) then
+    gtk_widget_set_parent(FWidget, FParent.FWidget);
 end;
 
 procedure TGtk4Widget.Measure(AOrientation: GtkOrientation; out AMinimum, ANatural: Integer);
 begin
+  if FHosted then
+  begin
+    if AOrientation = GTK_ORIENTATION_HORIZONTAL then
+      ANatural := FHostWanted.cx
+    else
+      ANatural := FHostWanted.cy;
+    if FHostShrinks and (AOrientation = GTK_ORIENTATION_HORIZONTAL) then
+      AMinimum := 0
+    else
+      AMinimum := ANatural;
+    Exit;
+  end;
   AMinimum := 0;
   if AOrientation = GTK_ORIENTATION_HORIZONTAL then
     ANatural := Max(0, FBounds.Right - FBounds.Left)
@@ -1984,7 +2099,26 @@ procedure TGtk4Widget.SetBounds(const ARect: TRect);
 var
   LMoved: Boolean;
   LResized: Boolean;
+  LWanted: TSize;
 begin
+  if FHosted then
+  begin
+    if (ARect.Left = FBounds.Left) and (ARect.Top = FBounds.Top) and (ARect.Right = FBounds.Right) and
+      (ARect.Bottom = FBounds.Bottom) then
+      Exit;
+    LWanted := Size(Max(0, ARect.Right - ARect.Left), Max(0, ARect.Bottom - ARect.Top));
+    if (LWanted.cx <> FHostWanted.cx) or (LWanted.cy <> FHostWanted.cy) then
+    begin
+      FHostWanted := LWanted;
+      if Gtk4AllocateDepth = 0 then
+        gtk_widget_queue_resize(FWidget)
+      else
+        g_idle_add(@HostResizeIdle, Self);
+    end
+    else if Gtk4AllocateDepth = 0 then
+      gtk_widget_queue_allocate(FWidget);
+    Exit;
+  end;
   if (ARect.Left = FBounds.Left) and (ARect.Top = FBounds.Top) and (ARect.Right = FBounds.Right) and
     (ARect.Bottom = FBounds.Bottom) then
     Exit;
@@ -2015,6 +2149,7 @@ procedure TGtk4Widget.SetParent(AParent: TGtk4Widget);
 begin
   if (AParent = FParent) or (Self is TGtk4Window) then
     Exit;
+  Unhost;
   if gtk_widget_get_parent(FWidget) <> nil then
     gtk_widget_unparent(FWidget);
   FParent := AParent;
@@ -2326,7 +2461,12 @@ begin
   if Gtk4FrameOf(FWindow) = gfmCustom then
   begin
     FFrameHandle := LHandle;
-    Gtk4WinFrameInstall(LHandle, @WindowFrameHitTest, Self);
+    Gtk4WinFrameInstall(LHandle, @WindowFrameHitTest, Self, 0);
+  end
+  else if Gtk4FrameBar(FWindow) <> nil then
+  begin
+    FFrameHandle := LHandle;
+    Gtk4WinFrameInstall(LHandle, nil, nil, 6 * Ord(gtk_window_get_resizable(FWindow) <> 0));
   end
   else if FLCLObject is TCustomForm then
     Gtk4WinRound(LHandle, FLCLObject is THintWindow);

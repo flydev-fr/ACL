@@ -18,7 +18,7 @@ procedure Gtk4WinApplyDark(AWindow: PtrUInt);
 function Gtk4WinCreateIcon(AWidth, AHeight: LongInt; APixels: Pointer): PtrUInt;
 procedure Gtk4WinDestroyIcon(AIcon: PtrUInt);
 procedure Gtk4WinBeforeInit(AGpuAllowed: Boolean);
-procedure Gtk4WinFrameInstall(AWindow: PtrUInt; AHitTest: TGtk4WinHitTest; AData: Pointer);
+procedure Gtk4WinFrameInstall(AWindow: PtrUInt; AHitTest: TGtk4WinHitTest; AData: Pointer; ABorder: LongInt);
 procedure Gtk4WinFrameRemove(AWindow: PtrUInt);
 procedure Gtk4WinRound(AWindow: PtrUInt; ASmall: Boolean);
 procedure Gtk4WinSetAlpha(AWindow: PtrUInt; AAlpha: Byte);
@@ -229,6 +229,7 @@ type
     Proc: WNDPROC;
     HitTest: TGtk4WinHitTest;
     Data: Pointer;
+    Border: LongInt;
   end;
 
 var
@@ -261,6 +262,7 @@ end;
 
 function FrameProc(AWindow: HWND; AMsg: UINT; AWParam: WPARAM; ALParam: LPARAM): LRESULT; stdcall;
 var
+  LBorder: LongInt;
   LClient: Windows.TRect;
   LCode: LongInt;
   LData: PFrameData;
@@ -273,7 +275,7 @@ begin
   LProc := LData^.Proc;
   case AMsg of
     WM_NCHITTEST:
-      if Assigned(LData^.HitTest) and not IsZoomed(AWindow) then
+      if (Assigned(LData^.HitTest) or (LData^.Border > 0)) and not IsZoomed(AWindow) then
       begin
         LPoint.X := SmallInt(LoWord(DWORD(ALParam)));
         LPoint.Y := SmallInt(HiWord(DWORD(ALParam)));
@@ -281,7 +283,16 @@ begin
         Windows.GetClientRect(AWindow, LClient);
         if Windows.PtInRect(LClient, LPoint) then
         begin
-          LCode := LData^.HitTest(LData^.Data, LPoint.X, LPoint.Y);
+          if Assigned(LData^.HitTest) then
+            LCode := LData^.HitTest(LData^.Data, LPoint.X, LPoint.Y)
+          else
+          begin
+            LBorder := MulDiv(LData^.Border, Gtk4WinLogicalDpi * Gtk4WinPrimaryScale, 96);
+            LCode := Ord(LPoint.X < LBorder) + 2 * Ord(LPoint.X >= LClient.Right - LBorder) +
+              3 * Ord(LPoint.Y < LBorder) + 6 * Ord(LPoint.Y >= LClient.Bottom - LBorder);
+            if LCode > 0 then
+              Inc(LCode, HTLEFT - 1);
+          end;
           if (LCode >= HTLEFT) and (LCode <= HTBOTTOMRIGHT) then
             Exit(LCode);
         end;
@@ -351,7 +362,7 @@ begin
     DestroyIcon(HICON(AIcon));
 end;
 
-procedure Gtk4WinFrameInstall(AWindow: PtrUInt; AHitTest: TGtk4WinHitTest; AData: Pointer);
+procedure Gtk4WinFrameInstall(AWindow: PtrUInt; AHitTest: TGtk4WinHitTest; AData: Pointer; ABorder: LongInt);
 var
   LData: PFrameData;
 begin
@@ -361,6 +372,7 @@ begin
   LData^.Proc := WNDPROC(GetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC));
   LData^.HitTest := AHitTest;
   LData^.Data := AData;
+  LData^.Border := ABorder;
   SetPropW(HWND(AWindow), FrameProp, HANDLE(LData));
   SetWindowLongPtrW(HWND(AWindow), GWLP_WNDPROC, PtrInt(@FrameProc));
   Gtk4WinRound(AWindow, False);

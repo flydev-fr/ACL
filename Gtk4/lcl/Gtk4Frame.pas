@@ -10,6 +10,7 @@ uses
 type
   TGtk4FrameMode = (gfmNative, gfmHeaderBar, gfmCustom);
   TGtk4FrameLook = (gflSystem, gflGtk);
+  TGtk4FramePlace = (gfpStart, gfpTitle, gfpEnd);
 
 const
   Gtk4FrameBorderSystem = -1;
@@ -23,10 +24,13 @@ var
   Gtk4FrameUseAdwaita: Boolean = True;
 
 function Gtk4FrameAdwaita: Boolean;
+function Gtk4FrameBar(AWindow: PGtkWindow): PGtkWidget;
 function Gtk4FrameCurrent: TGtk4FrameMode;
 function Gtk4FrameExtraHeight(AWindow: PGtkWindow): Integer;
 procedure Gtk4FrameInstall(AWindow: PGtkWindow; AContent: PGtkWidget);
 function Gtk4FrameOf(AWindow: PGtkWindow): TGtk4FrameMode;
+function Gtk4FramePack(AWindow: PGtkWindow; AWidget: PGtkWidget; APlace: TGtk4FramePlace): Boolean;
+procedure Gtk4FrameUnpack(AWidget: PGtkWidget);
 procedure Gtk4FrameSetCss(const ACss: AnsiString);
 procedure Gtk4FrameSetBorderColor(AWindow: PGtkWindow; AColor: LongInt);
 procedure Gtk4FrameSetDark(ADark: Boolean);
@@ -36,6 +40,7 @@ implementation
 
 const
   ModeKey = 'lcl-frame-mode';
+  BarKey = 'lcl-frame-bar';
   AdwLibrary = {$IFDEF MSWINDOWS}'libadwaita-1-0.dll'{$ELSE}'libadwaita-1.so.0'{$ENDIF};
   AdwForceLight = 1;
   AdwForceDark = 4;
@@ -69,7 +74,8 @@ begin
     'box-shadow: 0 0 14px 5px transparent, 0 0 10px 5px alpha(black, 0.08), 0 0 0 1px alpha(black, 0.05); }' +
     'window.lcl-frame.csd .lcl-frame-content { border-radius: ' + LRadius + '; }' +
     'window.lcl-frame.lcl-frame-bar.csd .lcl-frame-content { border-radius: 0 0 ' + LRadius + ' ' + LRadius + '; }' +
-    'window.lcl-frame.lcl-frame-bar.csd headerbar { border-radius: ' + LRadius + ' ' + LRadius + ' 0 0; min-height: 36px; }' +
+    'window.lcl-frame.lcl-frame-bar.csd headerbar { border-radius: ' + LRadius + ' ' + LRadius + ' 0 0; }' +
+    'window.lcl-frame.lcl-frame-bar headerbar { min-height: 38px; }' +
     'window.lcl-frame.csd.maximized, window.lcl-frame.csd.fullscreen, window.lcl-frame.csd.tiled { ' +
     'border-radius: 0; box-shadow: none; outline: none; }' +
     'window.lcl-frame.csd.maximized .lcl-frame-content, window.lcl-frame.csd.fullscreen .lcl-frame-content, ' +
@@ -125,7 +131,17 @@ begin
     begin
       Gtk4FrameMode := gfmCustom;
       Gtk4FrameLook := gflGtk;
+    end
+    else if LEnv = 'headerbar-gtk' then
+    begin
+      Gtk4FrameMode := gfmHeaderBar;
+      Gtk4FrameLook := gflGtk;
     end;
+    LEnv := LowerCase(GetEnvironmentVariable('LCLGTK4_FRAME_LOOK'));
+    if LEnv = 'gtk' then
+      Gtk4FrameLook := gflGtk
+    else if LEnv = 'system' then
+      Gtk4FrameLook := gflSystem;
     LEnv := LowerCase(GetEnvironmentVariable('LCLGTK4_FRAME_BORDER'));
     if LEnv = 'system' then
       Gtk4FrameBorderColor := Gtk4FrameBorderSystem
@@ -171,7 +187,7 @@ end;
 
 function Gtk4FrameSystem: Boolean;
 begin
-  Result := {$IFDEF MSWINDOWS}(Gtk4FrameCurrent = gfmCustom) and (Gtk4FrameLook = gflSystem){$ELSE}False{$ENDIF};
+  Result := {$IFDEF MSWINDOWS}(Gtk4FrameCurrent <> gfmNative) and (Gtk4FrameLook = gflSystem){$ELSE}False{$ENDIF};
 end;
 
 function Gtk4FrameAdwaita: Boolean;
@@ -197,44 +213,99 @@ var
   LMinimum: Integer;
 begin
   Result := 0;
-  if Gtk4FrameOf(AWindow) <> gfmHeaderBar then
-    Exit;
-  LBar := gtk_window_get_titlebar(AWindow);
+  LBar := Gtk4FrameBar(AWindow);
   if (LBar = nil) or (gtk_widget_get_visible(LBar) = 0) then
     Exit;
   LMinimum := 0;
   gtk_widget_measure(LBar, GTK_ORIENTATION_VERTICAL, -1, @LMinimum, @Result, nil, nil);
 end;
 
+function Gtk4FrameBar(AWindow: PGtkWindow): PGtkWidget;
+begin
+  if AWindow = nil then
+    Result := nil
+  else
+    Result := PGtkWidget(g_object_get_data(PGObject(AWindow), BarKey));
+end;
+
+function Gtk4FramePack(AWindow: PGtkWindow; AWidget: PGtkWidget; APlace: TGtk4FramePlace): Boolean;
+var
+  LBar: PGtkWidget;
+begin
+  LBar := Gtk4FrameBar(AWindow);
+  Result := (LBar <> nil) and (AWidget <> nil);
+  if not Result then
+    Exit;
+  g_object_ref(AWidget);
+  if gtk_widget_get_parent(AWidget) <> nil then
+    gtk_widget_unparent(AWidget);
+  case APlace of
+    gfpStart: gtk_header_bar_pack_start(PGtkHeaderBar(LBar), AWidget);
+    gfpEnd: gtk_header_bar_pack_end(PGtkHeaderBar(LBar), AWidget);
+  else
+    gtk_header_bar_set_title_widget(PGtkHeaderBar(LBar), AWidget);
+  end;
+  g_object_unref(AWidget);
+end;
+
+procedure Gtk4FrameUnpack(AWidget: PGtkWidget);
+var
+  LBar: PGtkWidget;
+begin
+  if AWidget = nil then
+    Exit;
+  LBar := gtk_widget_get_ancestor(AWidget, gtk_header_bar_get_type);
+  if LBar = nil then
+    Exit;
+  if gtk_header_bar_get_title_widget(PGtkHeaderBar(LBar)) = AWidget then
+    gtk_header_bar_set_title_widget(PGtkHeaderBar(LBar), nil)
+  else
+    gtk_header_bar_remove(PGtkHeaderBar(LBar), AWidget);
+end;
+
 procedure Gtk4FrameInstall(AWindow: PGtkWindow; AContent: PGtkWidget);
 var
   LBar: PGtkWidget;
+  LBox: PGtkWidget;
 begin
   EnsureInit;
   if Gtk4FrameMode = gfmNative then
     Exit;
-  if Gtk4FrameSystem then
-  begin
-    gtk_window_set_decorated(AWindow, 0);
-    g_object_set_data(PGObject(AWindow), ModeKey, Pointer(PtrUInt(Ord(Gtk4FrameMode) + 1)));
-    Exit;
-  end;
-  gtk_widget_add_css_class(PGtkWidget(AWindow), 'lcl-frame');
-  gtk_widget_add_css_class(AContent, 'lcl-frame-content');
-  gtk_widget_set_overflow(AContent, GTK_OVERFLOW_HIDDEN);
+  g_object_set_data(PGObject(AWindow), ModeKey, Pointer(PtrUInt(Ord(Gtk4FrameMode) + 1)));
   if Gtk4FrameMode = gfmHeaderBar then
   begin
     LBar := gtk_header_bar_new;
     gtk_header_bar_set_decoration_layout(PGtkHeaderBar(LBar), 'icon:minimize,maximize,close');
     gtk_widget_add_css_class(PGtkWidget(AWindow), 'lcl-frame-bar');
+    g_object_set_data(PGObject(AWindow), BarKey, LBar);
   end
   else
+    LBar := nil;
+  if Gtk4FrameSystem then
+  begin
+    gtk_window_set_decorated(AWindow, 0);
+    if LBar <> nil then
+    begin
+      gtk_widget_add_css_class(PGtkWidget(AWindow), 'lcl-frame');
+      LBox := gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+      g_object_ref(AContent);
+      gtk_window_set_child(AWindow, LBox);
+      gtk_box_append(PGtkBox(LBox), LBar);
+      gtk_widget_set_vexpand(AContent, 1);
+      gtk_box_append(PGtkBox(LBox), AContent);
+      g_object_unref(AContent);
+    end;
+    Exit;
+  end;
+  gtk_widget_add_css_class(PGtkWidget(AWindow), 'lcl-frame');
+  gtk_widget_add_css_class(AContent, 'lcl-frame-content');
+  gtk_widget_set_overflow(AContent, GTK_OVERFLOW_HIDDEN);
+  if LBar = nil then
   begin
     LBar := gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_visible(LBar, 0);
   end;
   gtk_window_set_titlebar(AWindow, LBar);
-  g_object_set_data(PGObject(AWindow), ModeKey, Pointer(PtrUInt(Ord(Gtk4FrameMode) + 1)));
   if FDark then
     gtk_widget_add_css_class(PGtkWidget(AWindow), 'lcl-dark');
 end;
