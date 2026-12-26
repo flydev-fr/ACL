@@ -123,20 +123,36 @@ bash Gtk4/acl-build-win64.sh demo   # ACLDemo.exe
 
 Output goes to `~/lcl-gtk4-win64-build` and `~/acl-gtk4-win64-build`. To run a program, put the MSYS2 `ucrt64\bin` folder on `PATH`; the demo also needs `sqlite3.dll` beside it.
 
+A folder that runs without MSYS2:
+
+```sh
+bash Gtk4/package-win64.sh [output folder]   # default ~/acl-gtk4-win64-package
+```
+
+The script builds the demo with `-O2` and without debug information (`ACLGTK4_LEVEL` and `ACLGTK4_DEBUG` change that, for `acl-build-win64.sh` too), then puts beside `ACLDemo.exe`:
+
++ every DLL of MSYS2 that the program imports, followed from one import table to the next with `objdump` (60 files: GTK, GLib, Cairo, Pango, HarfBuzz, GStreamer, the image libraries, the Vulkan loader), and `sqlite3.dll`, a copy of MSYS2's `libsqlite3-0.dll`;
++ `share/glib-2.0/schemas/gschemas.compiled` and the index of the `hicolor` icon theme;
++ `licenses/`: the licence folders of the MSYS2 packages the files come from, and `PACKAGES.txt` with package, version and licence.
+
+It then zips the folder. MSYS2 is read at `/mnt/c/dev/msys64/ucrt64` (`MSYS2_UCRT64`). The Adwaita icon theme, the gdk-pixbuf loader modules and libadwaita are left out: the demo draws its own controls and never loads them. `ACLGTK4_PACKAGE_ADWAITA=1` adds libadwaita and what it needs.
+
 How it is done:
 
 + Windows code of the widget set is in `Gtk4/lcl/Gtk4Platform.pas`: window positions and the work area through the window handle, monitor DPI, popups that do not take activation. Windows get the native frame (`GTK_CSD=0` unless the variable is set).
 + For ACL, `ACL.Config.inc` defines `ACL_FPC_WINDOWS` and removes `MSWINDOWS` when FPC targets Windows, so the library takes its LCL, Cairo and GLib code everywhere, as on Linux. `ACL_OS_WINDOWS` is set for both Delphi and FPC on Windows, for path rules, calling conventions and file extensions.
 + ACL scales itself from the monitor DPI; the LCL stays at 96.
++ ACL reads the light or dark setting of Windows from the registry when the program starts. On Linux it asks the desktop portal over D-Bus; on Windows there is no session bus, and without MSYS2 on `PATH` the call logged GLib errors. A change of the Windows setting while the program runs is not followed.
 
 Limits on Windows, besides those above:
 
-+ Under OpenGL or Vulkan, GTK on Windows draws black where a window should be transparent. So no window relies on transparency there: the custom caption sits on an opaque window that Windows rounds and shadows, popups get their small rounded corners and shadow from Windows too, and the preview rectangle shown while a panel is dragged to a dock zone is opaque. The header bar mode keeps Cairo.
++ Under OpenGL or Vulkan, GTK on Windows draws black where a window should be transparent. So no window relies on GTK's transparency there: the custom caption sits on an opaque window that Windows rounds and shadows, popups get their small rounded corners and shadow from Windows too, and a form with `AlphaBlend` (the rectangle shown while a panel is dragged to a dock zone) becomes a layered window, which Windows blends as a whole. The header bar mode keeps Cairo.
 + The MSYS2 build of GTK 4.22.4 leaves Direct Composition off on this machine unless `GDK_WIN32_FORCE_DCOMP` is set; why is not known. The widget set forces it, which GTK does not do by itself.
 + `GDK_SCALE` is ignored by GTK on Windows, so only scale 1 was tried (monitor at 125 %).
 + Stubbed: messages between running copies (`ACL.SimpleIPC`), shortcuts, running a program elevated, shutdown, drive change notification (the drive list is read once).
 + `ACL.Web.Http` does not compile: its cURL code is Unix-only.
-+ With the system frame, the title bar stays light in dark mode. The shell tree has no icons.
++ The shell tree has no icons.
++ Changing the scale in the demo's menu leaves the window at a wrong size (it shrinks one change late), with any frame.
 
 ## Window frame on GTK 4
 
@@ -151,11 +167,12 @@ or with the environment variable `LCLGTK4_FRAME=native|headerbar|custom|custom-g
 
 + `gfmHeaderBar`: a `GtkHeaderBar` with the buttons of GTK. The form keeps the client size the LCL asked for; the bar is added above it. For any LCL program.
 + `gfmCustom`: no GTK title bar. The caption, its three buttons and their hover and pressed states are painted by ACL's styled form (`TACLForm`), so they follow the ACL skin, dark mode and scale. On Linux GTK draws the shadow and resizes the window from the shadow around it, as GNOME applications do; the top edge of the caption also resizes.
-+ On Windows `gfmCustom` uses no GTK decoration at all: the window is opaque and undecorated, Windows 11 rounds its corners and draws its shadow and thin border (`DWMWA_WINDOW_CORNER_PREFERENCE`; on Windows 10 the window stays square), the title bar follows dark mode, and the window resizes from the inner 4 pixels of every edge. Floating dock panels and popups are rounded the same way. This works with Vulkan. `Gtk4FrameGtkShadow := True` (or `custom-gtk`) brings back GTK's own shadow and 12 px corners, with Cairo.
-+ An icon resource named `MAINICON` in the executable is shown in the caption, the taskbar and Alt+Tab. The repository has no icon; without one GTK shows its own.
++ On Windows `gfmCustom` uses no GTK decoration at all: the window is opaque and undecorated, Windows 11 rounds its corners and draws its shadow and thin border (`DWMWA_WINDOW_CORNER_PREFERENCE`; on Windows 10 the window stays square), and the window resizes from the inner 4 pixels of every edge, the corners over the caption buttons included. The border takes the colour of the ACL skin (`ColorBorder1` when the form is active, `ColorBorder2` when it is not). Maximised, the window fills the work area with square corners and no border. Floating dock panels and popups are rounded the same way. This works with Vulkan. `Gtk4FrameGtkShadow := True` (or `custom-gtk`) brings back GTK's own shadow and 12 px corners, with Cairo.
++ The caption is moved by GTK, not by Windows: dragging it to a screen edge does not snap the window and there is no snap layout over the maximise button. Windows only snaps windows that carry its resize frame style, and GDK takes that style away from an undecorated window and sizes it wrongly when it is put back.
++ The icon of the form, or else of the application (`Icon` properties, or a `MAINICON` resource, which the LCL loads into `Application.Icon`), is shown in the caption, the taskbar and Alt+Tab, also when it is assigned while the program runs. The repository has no icon; without one GTK shows its own.
 + For the GTK-drawn frames, the radius and the shadow come from a style sheet of the widget set: `Gtk4FrameRadius` before the first form, `Gtk4FrameSetCss` to load rules over it. The content is clipped to the corners.
 + libadwaita is loaded when it is installed (`adw_init`, colour scheme from ACL's dark mode) and skipped when it is not. `LCLGTK4_ADWAITA=0` skips it.
 
 On Windows choose the mode before `Application.Initialize` (or with the variable): the renderer is chosen there.
 
-The default stays the system frame: in the custom mode a plain LCL form has no caption at all, the mode relies on ACL's styled form, which upstream marks as experimental, and under WSLg on X11 GTK reports no compositing, so the frame is square and has no shadow there.
+The demo chooses `gfmCustom` itself when built for Windows with GTK 4. For other programs the default stays the system frame: in the custom mode a plain LCL form has no caption at all, the mode relies on ACL's styled form, which upstream marks as experimental, and under WSLg on X11 GTK reports no compositing, so the frame is square and has no shadow there.
