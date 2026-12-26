@@ -12,7 +12,6 @@ type
   TGtk4Window = class;
 
   TGtk4Tile = record
-    Base: Pcairo_surface_t;
     Node: PGskRenderNode;
     Surface: Pcairo_surface_t;
   end;
@@ -176,6 +175,7 @@ var
   FHiddenCheck: Cardinal;
   FLastSync: Int64;
   FSnapshotDepth: Integer;
+  FTileBaseKey: cairo_user_data_key_t;
   FX11Display: Pointer;
   FX11Root: PtrUInt;
   FX11State: Integer;
@@ -1228,6 +1228,11 @@ begin
   end;
 end;
 
+procedure TileBaseRelease(AData: Pointer); cdecl;
+begin
+  cairo_surface_destroy(Pcairo_surface_t(AData));
+end;
+
 procedure TGtk4Widget.DropTiles;
 var
   I: Integer;
@@ -1238,8 +1243,6 @@ begin
       gsk_render_node_unref(FTiles[I].Node);
     if FTiles[I].Surface <> nil then
       cairo_surface_destroy(FTiles[I].Surface);
-    if FTiles[I].Base <> nil then
-      cairo_surface_destroy(FTiles[I].Base);
   end;
   FTiles := nil;
 end;
@@ -1293,12 +1296,12 @@ begin
     for I := 0 to LCount - 1 do
     begin
       TileBounds(I);
-      FTiles[I].Base := cairo_surface_reference(LBase);
       FTiles[I].Node := nil;
       FTiles[I].Surface := cairo_image_surface_create_for_data(
         cairo_image_surface_get_data(LBase) + PtrInt(LStride) * LTile.y * AScale + PtrInt(LTile.x) * AScale * 4,
         CAIRO_FORMAT_ARGB32, LTile.width * AScale, LTile.height * AScale, LStride);
       cairo_surface_set_device_scale(FTiles[I].Surface, AScale, AScale);
+      cairo_surface_set_user_data(FTiles[I].Surface, @FTileBaseKey, cairo_surface_reference(LBase), @TileBaseRelease);
     end;
     cairo_surface_destroy(LBase);
   end
@@ -1340,9 +1343,6 @@ begin
       if FTiles[I].Node <> nil then
         gsk_render_node_unref(FTiles[I].Node);
       cairo_surface_destroy(FTiles[I].Surface);
-      if FTiles[I].Base <> nil then
-        cairo_surface_destroy(FTiles[I].Base);
-      FTiles[I].Base := nil;
       FTiles[I].Node := nil;
       FTiles[I].Surface := LNew;
     end;
