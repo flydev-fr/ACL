@@ -23,7 +23,7 @@ case "$PROGRAM" in
   *) MAIN=$PROGRAM ;;
 esac
 RTL=$(for d in "$CROSS"/lib/fpc/3.3.1/units/x86_64-win64/*/; do case "$d" in */fv/) ;; *) printf -- "-Fu%s " "$d" ;; esac; done)
-"$CROSS/lib/fpc/3.3.1/ppcrossx64" -n -Twin64 -Px86_64 -MDelphi -Scghi -Cg -O1 -g -gl -l -vewn -vm6060,6018,5026,5024,5023,3018 \
+"$CROSS/lib/fpc/3.3.1/ppcrossx64" -n -Twin64 -Px86_64 -MDelphi -Scghi -Cg ${ACLGTK4_LEVEL:--O1} ${ACLGTK4_DEBUG--g -gl} -l -vewn -vm6060,6018,5026,5024,5023,3018 \
   -Mfunctionreferences -Manonymousfunctions -FcUTF8 -dLCL -dLCLGtk4 $ACLGTK4_OPT \
   -Fi"$OUT/src" -Fu"$OUT/src/lcl" -Fu"$OUT/src/Base" -Fu"$OUT/src/Visual" -Fu"$OUT/src/Demo" \
   $RTL -Fu"$LCLOUT" \
