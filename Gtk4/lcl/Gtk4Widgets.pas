@@ -2329,6 +2329,8 @@ procedure TGtk4Window.MaximizedChanged;
 begin
   if gtk_window_is_maximized(FWindow) <> 0 then
     Exit;
+  if (Gtk4FrameBar(FWindow) <> nil) and not Gtk4FrameSystem then
+    Exit;
   if (FNormalSize.cx > 0) and (FNormalSize.cy > 0) then
     gtk_window_set_default_size(FWindow, FNormalSize.cx, FNormalSize.cy + Gtk4FrameExtraHeight(FWindow));
   gtk_window_unmaximize(FWindow);
