@@ -695,6 +695,26 @@ begin
     SendText(LTarget, LText, LKeyData, LSysKey);
 end;
 
+function WindowOfEvent(AWindow: TGtk4Window; AEvent: PGdkEvent): TGtk4Window;
+var
+  I: Integer;
+  LNative: PGtkWidget;
+  LSurface: PGdkSurface;
+begin
+  Result := AWindow;
+  LSurface := gdk_event_get_surface(AEvent);
+  if (LSurface = nil) or (gtk_native_get_surface(PGtkNative(AWindow.NativeWidget)) = LSurface) then
+    Exit;
+  for I := FHandles.Count - 1 downto 0 do
+    if TObject(FHandles[I]) is TGtk4Window then
+    begin
+      LNative := TGtk4Window(FHandles[I]).NativeWidget;
+      if (LNative <> nil) and (gtk_widget_get_realized(LNative) <> 0) and
+        (gtk_native_get_surface(PGtkNative(LNative)) = LSurface) then
+        Exit(TGtk4Window(FHandles[I]));
+    end;
+end;
+
 function EventPosition(AWindow: TGtk4Window; AEvent: PGdkEvent; out APoint: TPoint): Boolean;
 var
   LNativeX: Double;
@@ -949,6 +969,7 @@ begin
   case LType of
     GDK_MOTION_NOTIFY, GDK_BUTTON_PRESS, GDK_BUTTON_RELEASE, GDK_SCROLL:
       begin
+        AWindow := WindowOfEvent(AWindow, AEvent);
         if (LType <> GDK_MOTION_NOTIFY) or (g_get_monotonic_time - FLastSync > 100000) then
         begin
           SyncWindowPositions;
