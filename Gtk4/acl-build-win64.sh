@@ -15,6 +15,7 @@ cp -u "$ROOT"/Visual/*.pas "$ROOT"/Visual/*.inc "$ROOT"/Visual/*.res "$OUT/src/V
 cp -u "$GTK4"/lcl/*.pas "$GTK4"/lcl/*.pp "$GTK4"/bindings/gtk4.pas "$OUT/src/lcl/"
 cp -u "$GTK4"/acl-test/*.lpr "$OUT/src/"
 cp -u "$ROOT"/Demo/*.pas "$ROOT"/Demo/*.dpr "$OUT/src/Demo/"
+(cd "$ROOT/Demo" && "$FPCROOT/fpc/bin/fpcres" ACLDemo.icon.rc -o "$OUT/src/Demo/ACLDemo.icon.res" -of res)
 rm -f "$OUT"/units/ACL.* "$OUT"/units/Demo.*
 cd "$OUT/src"
 case "$PROGRAM" in

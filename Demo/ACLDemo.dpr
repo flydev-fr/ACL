@@ -3,6 +3,9 @@ program ACLDemo;
 {$IFNDEF FPC}
 {$R ACLDemo.res}
 {$ENDIF}
+{$IF DEFINED(LCLGtk4) AND DEFINED(MSWINDOWS)}
+{$R ACLDemo.icon.res}
+{$IFEND}
 
 uses
 {$IFDEF FPC}
