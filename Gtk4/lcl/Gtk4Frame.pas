@@ -10,7 +10,12 @@ uses
 type
   TGtk4FrameMode = (gfmNative, gfmHeaderBar, gfmCustom);
 
+const
+  Gtk4FrameBorderSystem = -1;
+  Gtk4FrameBorderWindow = -2;
+
 var
+  Gtk4FrameBorderColor: LongInt = Gtk4FrameBorderSystem;
   Gtk4FrameGtkShadow: Boolean = False;
   Gtk4FrameMode: TGtk4FrameMode = gfmNative;
   Gtk4FrameRadius: Integer = 12;
@@ -121,6 +126,13 @@ begin
       Gtk4FrameMode := gfmCustom;
       Gtk4FrameGtkShadow := True;
     end;
+    LEnv := LowerCase(GetEnvironmentVariable('LCLGTK4_FRAME_BORDER'));
+    if LEnv = 'system' then
+      Gtk4FrameBorderColor := Gtk4FrameBorderSystem
+    else if LEnv = 'window' then
+      Gtk4FrameBorderColor := Gtk4FrameBorderWindow
+    else if Length(LEnv) = 6 then
+      Gtk4FrameBorderColor := StrToIntDef('$' + Copy(LEnv, 5, 2) + Copy(LEnv, 3, 2) + Copy(LEnv, 1, 2), Gtk4FrameBorderSystem);
   end;
   Result := Gtk4FrameMode;
 end;
@@ -242,18 +254,25 @@ procedure Gtk4FrameSetBorderColor(AWindow: PGtkWindow; AColor: LongInt);
 const
   ColorKey = 'lclgtk4-frame-border';
 var
+  LColor: LongInt;
   LSurface: PGdkSurface;
 {$ENDIF}
 begin
   {$IFDEF MSWINDOWS}
+  if Gtk4FrameBorderColor = Gtk4FrameBorderWindow then
+    LColor := AColor and $FFFFFF
+  else if Gtk4FrameBorderColor = Gtk4FrameBorderSystem then
+    LColor := -1
+  else
+    LColor := Gtk4FrameBorderColor and $FFFFFF;
   if (AWindow = nil) or (gtk_widget_get_realized(PGtkWidget(AWindow)) = 0) or
-    (PtrUInt(g_object_get_data(PGObject(AWindow), ColorKey)) = PtrUInt(AColor and $FFFFFF) + 1) then
+    (PtrUInt(g_object_get_data(PGObject(AWindow), ColorKey)) = PtrUInt(Cardinal(LColor)) + 1) then
     Exit;
   LSurface := gtk_native_get_surface(PGtkNative(AWindow));
   if LSurface = nil then
     Exit;
-  g_object_set_data(PGObject(AWindow), ColorKey, Pointer(PtrUInt(AColor and $FFFFFF) + 1));
-  Gtk4WinSetBorderColor(Gtk4WinSurfaceHandle(LSurface), AColor and $FFFFFF);
+  g_object_set_data(PGObject(AWindow), ColorKey, Pointer(PtrUInt(Cardinal(LColor)) + 1));
+  Gtk4WinSetBorderColor(Gtk4WinSurfaceHandle(LSurface), LColor);
   {$ENDIF}
 end;
 

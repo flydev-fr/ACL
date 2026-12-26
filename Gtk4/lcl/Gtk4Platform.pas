@@ -12,6 +12,7 @@ uses
 type
   TGtk4WinHitTest = function(AData: Pointer; AX, AY: LongInt): LongInt;
   TGtk4WinTrayEvent = procedure(AData: Pointer; AMessage: LongInt);
+  TGtk4WinSettingEvent = procedure(AData: Pointer; const AName: UnicodeString);
 
 procedure Gtk4WinApplyDark(AWindow: PtrUInt);
 function Gtk4WinCreateIcon(AWidth, AHeight: LongInt; APixels: Pointer): PtrUInt;
@@ -35,6 +36,8 @@ procedure Gtk4WinResizeBy(AWindow: PtrUInt; AWidth, AHeight: LongInt);
 function Gtk4WinPrimaryScale: Integer;
 procedure Gtk4WinSetTopMost(AWindow: PtrUInt; AValue: Boolean);
 function Gtk4WinSurfaceHandle(ASurface: PGdkSurface): PtrUInt;
+function Gtk4WinSettingsWatch(AEvent: TGtk4WinSettingEvent; AData: Pointer): Pointer;
+procedure Gtk4WinSettingsUnwatch(AWatch: Pointer);
 procedure Gtk4WinTrayBalloon(ATray: Pointer; const ATitle, AText: UnicodeString; AKind: LongInt);
 function Gtk4WinTrayCreate(AEvent: TGtk4WinTrayEvent; AData: Pointer): Pointer;
 procedure Gtk4WinTrayFree(ATray: Pointer);
@@ -474,6 +477,66 @@ end;
 function Gtk4WinWorkAreaProc: Pointer;
 begin
   Result := @MonitorWorkArea;
+end;
+
+const
+  WatchClass = 'LclGtk4Settings';
+
+type
+  PSettingsWatch = ^TSettingsWatch;
+  TSettingsWatch = record
+    Wnd: HWND;
+    Event: TGtk4WinSettingEvent;
+    Data: Pointer;
+  end;
+
+var
+  FWatchClassDone: Boolean;
+
+function WatchProc(AWindow: HWND; AMsg: UINT; AWParam: WPARAM; ALParam: LPARAM): LRESULT; stdcall;
+var
+  LWatch: PSettingsWatch;
+begin
+  LWatch := PSettingsWatch(GetWindowLongPtrW(AWindow, GWLP_USERDATA));
+  if (LWatch <> nil) and (AMsg = WM_SETTINGCHANGE) and Assigned(LWatch^.Event) then
+  begin
+    if ALParam <> 0 then
+      LWatch^.Event(LWatch^.Data, UnicodeString(PWideChar(ALParam)))
+    else
+      LWatch^.Event(LWatch^.Data, '');
+  end;
+  Result := DefWindowProcW(AWindow, AMsg, AWParam, ALParam);
+end;
+
+function Gtk4WinSettingsWatch(AEvent: TGtk4WinSettingEvent; AData: Pointer): Pointer;
+var
+  LClass: TWndClassW;
+  LWatch: PSettingsWatch;
+begin
+  if not FWatchClassDone then
+  begin
+    FWatchClassDone := True;
+    FillChar(LClass, SizeOf(LClass), 0);
+    LClass.lpfnWndProc := @WatchProc;
+    LClass.hInstance := HInstance;
+    LClass.lpszClassName := WatchClass;
+    Windows.RegisterClassW(LClass);
+  end;
+  New(LWatch);
+  LWatch^.Event := AEvent;
+  LWatch^.Data := AData;
+  LWatch^.Wnd := CreateWindowExW(0, WatchClass, nil, WS_POPUP, 0, 0, 0, 0, 0, 0, HInstance, nil);
+  SetWindowLongPtrW(LWatch^.Wnd, GWLP_USERDATA, PtrInt(LWatch));
+  Result := LWatch;
+end;
+
+procedure Gtk4WinSettingsUnwatch(AWatch: Pointer);
+begin
+  if AWatch = nil then
+    Exit;
+  SetWindowLongPtrW(PSettingsWatch(AWatch)^.Wnd, GWLP_USERDATA, 0);
+  DestroyWindow(PSettingsWatch(AWatch)^.Wnd);
+  Dispose(PSettingsWatch(AWatch));
 end;
 
 const

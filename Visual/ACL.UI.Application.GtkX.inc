@@ -12,6 +12,9 @@ uses
 {$ELSEIF DEFINED(LCLGtk2) OR DEFINED(LCLGtk4)}
   Glib2,
 {$ENDIF}
+{$IF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+  Gtk4Platform,
+{$IFEND}
   // ACL
   ACL.Utils.FileSystem.GIO,
   ACL.Utils.Logger;
@@ -27,10 +30,16 @@ type
   strict private
     FHandle: PGDBusProxy;
     FOnChange: TThreadMethod;
+  {$IF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+    FWatch: Pointer;
+  {$IFEND}
     function FetchValue(AName: Pgchar): PGVariant;
   public
     constructor Create(AChangeEvent: TThreadMethod);
     destructor Destroy; override;
+  {$IF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+    procedure NotifyChange;
+  {$IFEND}
     function GetColorAccent: TAlphaColor;
     procedure GetDarkMode(out ADarkModeForApps, ADarkModeForSystem: Boolean);
   end;
@@ -61,6 +70,14 @@ type
   end;
 {$ENDIF}
 
+{$IF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+  procedure WindowsSettingChanged(AData: Pointer; const AName: UnicodeString);
+  begin
+    if AName = 'ImmersiveColorSet' then
+      TGlobalSettings(AData).NotifyChange;
+  end;
+{$IFEND}
+
   { TGlobalSettings }
 
   constructor TGlobalSettings.Create(AChangeEvent: TThreadMethod);
@@ -69,6 +86,9 @@ type
   begin
     FOnChange := AChangeEvent;
     LError := nil;
+  {$IF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+    FWatch := Gtk4WinSettingsWatch(@WindowsSettingChanged, Self);
+  {$IFEND}
   {$IFDEF ACL_FPC_WINDOWS}
     Exit;
   {$ENDIF}
@@ -89,6 +109,10 @@ type
 
   destructor TGlobalSettings.Destroy;
   begin
+  {$IF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+    Gtk4WinSettingsUnwatch(FWatch);
+    FWatch := nil;
+  {$IFEND}
     if FHandle <> nil then
     begin
       g_signal_handlers_disconnect_by_func(FHandle, Pointer(@ChangeCallback), Pointer(Self));
@@ -103,6 +127,13 @@ type
   begin
     Self.FOnChange();
   end;
+
+{$IF DEFINED(ACL_FPC_WINDOWS) AND DEFINED(LCLGtk4)}
+  procedure TGlobalSettings.NotifyChange;
+  begin
+    FOnChange();
+  end;
+{$IFEND}
 
   function TGlobalSettings.FetchValue(AName: Pgchar): PGVariant;
   var
