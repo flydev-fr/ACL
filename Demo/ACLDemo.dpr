@@ -10,6 +10,9 @@ uses
   Interfaces,
   ACL.SQLite3 in '../Base/ACL.SQLite3.pas',
 {$ENDIF}
+{$IF DEFINED(LCLGtk4) AND DEFINED(MSWINDOWS)}
+  Gtk4Frame,
+{$IFEND}
   {Vcl.}Forms,
   Demo.Pages in 'Demo.Pages.pas',
   Demo.Data in 'Demo.Data.pas',
@@ -24,6 +27,9 @@ uses
   Demo.Main in 'Demo.Main.pas';
 
 begin
+{$IF DEFINED(LCLGtk4) AND DEFINED(MSWINDOWS)}
+  Gtk4FrameMode := gfmCustom;
+{$IFEND}
   Application.Initialize;
   Application.MainFormOnTaskbar := True;
   Application.Title := 'ACL Demo';
