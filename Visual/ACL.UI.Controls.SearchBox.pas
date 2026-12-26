@@ -98,6 +98,7 @@ type
     procedure RestartDelay;
   published
     property AutoSize;
+    property BorderRadius;
     property Borders;
     property ChangeDelay: Integer read GetChangeDelay write SetChangeDelay default acSearchDelay;
     property FocusControl: TWinControl read FFocusControl write SetFocusControl;

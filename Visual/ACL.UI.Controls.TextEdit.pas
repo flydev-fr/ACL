@@ -248,6 +248,7 @@ type
     property Value;
   published
     property AutoSize;
+    property BorderRadius;
     property Borders;
     property Buttons;
     property ButtonsImages;
