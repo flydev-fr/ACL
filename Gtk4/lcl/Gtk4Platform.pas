@@ -194,6 +194,9 @@ end;
 
 const
   FrameProp = 'LclGtk4Frame';
+  BorderProp = 'LclGtk4Border';
+  DwmColorNone = $FFFFFFFE;
+  DwmCornerSquare = 1;
   DwmUseImmersiveDarkMode = 20;
   DwmBorderColor = 34;
   DwmWindowCornerPreference = 33;
@@ -213,6 +216,28 @@ var
 
 function DwmSetWindowAttribute(AWindow: HWND; AAttribute: DWORD; AValue: Pointer; ASize: DWORD): HRESULT; stdcall;
   external 'dwmapi.dll' name 'DwmSetWindowAttribute';
+
+procedure FrameStateChanged(AWindow: HWND);
+var
+  LColor: DWORD;
+  LCorner: DWORD;
+  LStored: PtrUInt;
+begin
+  LStored := PtrUInt(GetPropW(AWindow, BorderProp));
+  if IsZoomed(AWindow) then
+  begin
+    LCorner := DwmCornerSquare;
+    LColor := DwmColorNone;
+  end
+  else
+  begin
+    LCorner := DwmCornerRound;
+    LColor := DWORD(LStored - 1);
+  end;
+  DwmSetWindowAttribute(AWindow, DwmWindowCornerPreference, @LCorner, SizeOf(LCorner));
+  if LStored <> 0 then
+    DwmSetWindowAttribute(AWindow, DwmBorderColor, @LColor, SizeOf(LColor));
+end;
 
 function FrameProc(AWindow: HWND; AMsg: UINT; AWParam: WPARAM; ALParam: LPARAM): LRESULT; stdcall;
 var
@@ -245,10 +270,13 @@ begin
       begin
         SetWindowLongPtrW(AWindow, GWLP_WNDPROC, PtrInt(LProc));
         RemovePropW(AWindow, FrameProp);
+        RemovePropW(AWindow, BorderProp);
         Dispose(LData);
       end;
   end;
   Result := CallWindowProcW(LProc, AWindow, AMsg, AWParam, ALParam);
+  if AMsg = WM_WINDOWPOSCHANGED then
+    FrameStateChanged(AWindow);
 end;
 
 procedure Gtk4WinApplyDark(AWindow: PtrUInt);
@@ -358,6 +386,12 @@ begin
   if AWindow = 0 then
     Exit;
   LColor := DWORD(AColor);
+  if GetPropW(HWND(AWindow), FrameProp) <> 0 then
+  begin
+    SetPropW(HWND(AWindow), BorderProp, HANDLE(PtrUInt(LColor) + 1));
+    if IsZoomed(HWND(AWindow)) then
+      Exit;
+  end;
   DwmSetWindowAttribute(HWND(AWindow), DwmBorderColor, @LColor, SizeOf(LColor));
 end;
 
