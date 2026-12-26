@@ -22,6 +22,9 @@ uses
   ACL.UI.Controls.TextEdit,
   ACL.UI.Controls.TreeList,
   ACL.UI.Controls.TreeList.Types,
+  ACL.UI.DropSource,
+  ACL.UI.DropTarget,
+  ACL.Classes.StringList,
   ACL.UI.Forms,
   ACL.UI.Menus,
   ACL.Utils.Common,
@@ -51,7 +54,13 @@ type
     FSlider: TACLSlider;
     FStatus: TACLLabel;
     FTree: TACLTreeList;
+    FDropTarget: TACLDropTarget;
     procedure ButtonClick(Sender: TObject);
+    procedure DragData(Sender: TObject; ASource: TACLDropSource);
+    procedure DragFinish(Sender: TObject; Canceled: Boolean; const ShiftState: TShiftState);
+    procedure DropDone(Sender: TACLDropTarget; Shift: TShiftState; P: TPoint; Action: TACLDropAction);
+    procedure DropOver(Sender: TACLDropTarget; Shift: TShiftState; P: TPoint;
+      var Hint: string; var Allow: Boolean; var Action: TACLDropAction);
     procedure ComboChange(Sender: TObject);
     procedure MenuClick(Sender: TObject);
     function S(AValue: Integer): Integer;
@@ -172,6 +181,16 @@ begin
   finally
     FTree.EndUpdate;
   end;
+  if GetEnvironmentVariable('ACLTEST_DRAG') <> '' then
+  begin
+    FTree.OptionsBehavior.DropSource := True;
+    FTree.OnDropSourceData := DragData;
+    FTree.OnDropSourceFinish := DragFinish;
+    FDropTarget := TACLDropTarget.Create(Self);
+    FDropTarget.Target := FTree;
+    FDropTarget.OnOver := DropOver;
+    FDropTarget.OnDrop := DropDone;
+  end;
 
   FMenu := TACLPopupMenu.Create(Self);
   for I := 1 to 4 do
@@ -193,6 +212,51 @@ begin
   FProgress.Progress := (Round(FProgress.Progress) + 15) mod 101;
   if GetEnvironmentVariable('ACLTEST_ICON') <> '' then
     FHost.Icon.LoadFromFile(GetEnvironmentVariable('ACLTEST_ICON'));
+end;
+
+procedure TTestUI.DragData(Sender: TObject; ASource: TACLDropSource);
+var
+  LFiles: TACLStringList;
+begin
+  LFiles := TACLStringList.Create;
+  try
+    LFiles.Text := StringReplace(GetEnvironmentVariable('ACLTEST_DRAG'), '|', LineEnding, [rfReplaceAll]);
+    ASource.DataProviders.Add(TACLDragDropDataProviderFiles.Create(TACLDropSourceDataFiles.Create(LFiles)));
+  finally
+    LFiles.Free;
+  end;
+  ASource.DataProviders.Add(TACLDragDropDataProviderText.Create('text from acltest'));
+end;
+
+procedure TTestUI.DragFinish(Sender: TObject; Canceled: Boolean; const ShiftState: TShiftState);
+begin
+  WriteLn(StdErr, 'acltest drag finished canceled=', Canceled);
+end;
+
+procedure TTestUI.DropDone(Sender: TACLDropTarget; Shift: TShiftState; P: TPoint; Action: TACLDropAction);
+var
+  LFiles: TACLStringList;
+  LText: string;
+begin
+  if Sender.GetFiles(LFiles) then
+  try
+    WriteLn(StdErr, 'acltest drop files=', LFiles.Count, ' first=', LFiles[0]);
+    FStatus.Caption := 'dropped files: ' + IntToStr(LFiles.Count);
+  finally
+    LFiles.Free;
+  end
+  else if Sender.GetText(LText) then
+  begin
+    WriteLn(StdErr, 'acltest drop text=', LText);
+    FStatus.Caption := 'dropped text: ' + LText;
+  end;
+end;
+
+procedure TTestUI.DropOver(Sender: TACLDropTarget; Shift: TShiftState; P: TPoint;
+  var Hint: string; var Allow: Boolean; var Action: TACLDropAction);
+begin
+  Allow := Sender.HasFiles or Sender.HasText;
+  Hint := 'Drop here';
 end;
 
 procedure TTestUI.ComboChange(Sender: TObject);
